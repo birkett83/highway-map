@@ -86,6 +86,7 @@ LABEL_FONTS = {"normal": FONTS / "NotoSans-Regular.ttf", "medium": FONTS / "Noto
 # Our own label colors (text, halo): darker than Positron's for contrast at small sizes.
 LABEL_COLORS = {"water_name_point_label": "#3f5487", "label_state": "#555555"}
 LABEL_TEXT = "#1a1a1a"
+MIN_TEXT_PX = 9                             # panel text never drops below this (small outputs, e.g. 1080p)
 LABEL_BASELINE = 0.28        # bottom-anchored labels: baseline this many em above the anchor
 
 
@@ -154,7 +155,7 @@ def label_font(weight, size_px, _cache={}):
 
 
 def text_origin(font, text, x, y, ha="center", va="baseline"):
-    """Whole-pixel (left, baseline) for text aligned at (x, y): centring a text of odd width would
+    """Whole-pixel (left, baseline) for text aligned at (x, y): centering a text of odd width would
     otherwise start it half a pixel off the grid."""
     width = font.getlength(text)
     left = round(x - {"left": 0, "center": width / 2, "right": width}[ha])
@@ -440,12 +441,16 @@ class Canvas:
     def text(self, x, y, s, size, color="#222222", ha="left", va="center", fontweight="normal", rotation=0):
         """Panel text. Collected here and drawn onto the saved PNG by draw_texts() with FreeType
         hinting (Noto Sans, like the map labels), at whole-pixel positions."""
-        self.texts.append(dict(x=self.px(x), y=self.px(y), s=s, size=round(self.pt(size)), color=color,
+        self.texts.append(dict(x=self.px(x), y=self.px(y), s=s, size=self.text_px(size), color=color,
                                ha=ha, va=va, weight=fontweight, rotation=rotation))
+
+    def text_px(self, size):
+        """Font size in output px for a design size, at least MIN_TEXT_PX so it stays legible."""
+        return max(MIN_TEXT_PX, round(self.pt(size)))
 
     def text_w(self, s, size, weight="normal"):
         """Width of c.text(s, size) in map px."""
-        return label_font(weight, round(self.pt(size))).getlength(s) / self.scale
+        return label_font(weight, self.text_px(size)).getlength(s) / self.scale
 
     def draw_texts(self, path):
         im = Image.open(path).convert("RGB")
@@ -526,7 +531,9 @@ def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11):
     """Bottom-right panel (over the Atlantic): the grid diagram, a short note under it, and the
     credits along its foot."""
     d = c.d
-    k = credit_size / 11                       # text scale relative to the panel (bigger on the infographic)
+    # text scale relative to the panel (bigger on the infographic). On small outputs it grows so the
+    # credits stay at least MIN_TEXT_PX; the note and the spacing around them grow with it.
+    k = max(credit_size / 11, MIN_TEXT_PX / c.pt(11))
     foot = d(58) * k                           # room for the two credit lines
     note_size = 14 * k
     note_lines = wrap(c, no_widow(note), note_size, d(590 - 48)) if note else []
