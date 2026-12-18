@@ -18,16 +18,7 @@ The two grids run in opposite directions:
 
 ## Images
 
-| File | What it is |
-|---|---|
-| `us_highways_1440p.png` | US routes, 2560 × 1440 |
-| `us_highways_1440p_all_routes.png` | With every other US route as faint lines |
-| `us_highways_1440p_all_routes_interstates.png` | With every other US route and the Interstates |
-| `us_highways_infographic.png` | Simplified 1600 × 900 version with ten key routes |
-| `interstates_1440p.png` | Interstates, 2560 × 1440 |
-| `interstates_1440p_all_routes.png` | With every other Interstate as faint lines |
-| `interstates_1440p_all_routes_us_routes.png` | With every other Interstate and the US routes |
-| `interstates_infographic.png` | Simplified Interstate version |
+The finished maps, at 1440p and 4K plus simplified infographics, are attached to the [releases](https://github.com/birkett83/highway-map/releases).
 
 ## How it was made
 
