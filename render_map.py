@@ -31,13 +31,13 @@ import geo
 from geo import W, H, WEST, NORTH, WORLD, DATA, load_route, parts
 
 HERE = pathlib.Path(__file__).parent
-# Overpass (SIL OFL), a free typeface modelled on the "Highway Gothic" lettering of US road signs
+# Overpass (SIL OFL), a free typeface modeled on the "Highway Gothic" lettering of US road signs
 SIGN_FONT = FontProperties(fname=str(HERE / "fonts" / "Overpass-Bold.ttf"))
 
 # ---- styling (design px at 3840 wide) -----------------------------------------
-# East-west / north-south colours, then their pale versions for secondary and other routes.
+# East-west / north-south colors, then their pale versions for secondary and other routes.
 # Interstates take the red and blue of their shield. US route shields are plain black and white,
-# so they get brown (the colour of "Historic US Route" signs) and amber, to set the two apart.
+# so they get brown (the color of "Historic US Route" signs) and amber, to set the two apart.
 COLORS = {
     "US": ("#6e3b1a", "#d08c00", "#b48a6c", "#e8c070"),   # brown / amber
     "I": ("#b3261e", "#1f4e9c", "#d98a80", "#86a3d1"),    # brick red / deep blue
@@ -83,15 +83,15 @@ def is_ew(ref):
 FONTS = HERE / "fonts"
 LABEL_FONTS = {"normal": FONTS / "NotoSans-Regular.ttf", "medium": FONTS / "NotoSans-Medium.ttf",
                "bold": FONTS / "NotoSans-Bold.ttf"}
-# Our own label colours (text, halo): darker than Positron's for contrast at small sizes.
+# Our own label colors (text, halo): darker than Positron's for contrast at small sizes.
 LABEL_COLORS = {"water_name_point_label": "#3f5487", "label_state": "#555555"}
 LABEL_TEXT = "#1a1a1a"
 LABEL_BASELINE = 0.28        # bottom-anchored labels: baseline this many em above the anchor
 
 
 def disc(diameter, ss=8):
-    """Anti-aliased disc mask centred on the middle of a pixel: (L image, offset from that pixel)."""
-    n = 2 * math.ceil(diameter / 2 + 0.5) + 1                 # odd size, so the centre is a pixel centre
+    """Anti-aliased disc mask centered on the middle of a pixel: (L image, offset from that pixel)."""
+    n = 2 * math.ceil(diameter / 2 + 0.5) + 1                 # odd size, so the center is a pixel center
     big = Image.new("L", (n * ss, n * ss))
     c, r = n * ss / 2, diameter * ss / 2
     ImageDraw.Draw(big).ellipse((c - r, c - r, c + r, c + r), fill=255)
@@ -187,7 +187,7 @@ def halo_of(mask, stroke):
 
 def freetype_labels(folder, out_w, out_h, pr):
     """Draw the labels MapLibre placed (labels.json) with FreeType hinting via Pillow: whole-pixel
-    baselines and centres, a white halo, and pixel-snapped dots for cities. Returns an RGBA image."""
+    baselines and centers, a white halo, and pixel-snapped dots for cities. Returns an RGBA image."""
     doc = json.loads((folder / "labels.json").read_text())
     halo = Image.new("L", (out_w, out_h))                     # halo coverage
     ink = Image.new("L", (out_w, out_h))                      # text/dot coverage
@@ -205,7 +205,7 @@ def freetype_labels(folder, out_w, out_h, pr):
         text = lab["text"].upper() if rule["uppercase"] else lab["text"]
         col = LABEL_COLORS.get(lab["layer"], LABEL_TEXT)
         x, y = lab["x"], lab["y"]
-        if rule["icon"]:                                       # city dot, centred on a pixel centre
+        if rule["icon"]:                                       # city dot, centered on a pixel center
             cx, cy = math.floor(x), math.floor(y)
             dia = max(2.5, rule["icon"] * 0.85)
             for img, extra in ((halo, 2.0), (ink, 0.0)):
@@ -224,7 +224,7 @@ def freetype_labels(folder, out_w, out_h, pr):
         halo.paste(255, (px + ho, py + ho), hm)
         ink.paste(255, (px, py), m)
         color.paste(col, (px, py), m)
-    # composite: white halo, then coloured text on top
+    # composite: white halo, then colored text on top
     h = np.asarray(halo, dtype=np.float32) / 255
     a = np.asarray(ink, dtype=np.float32) / 255
     rgb = np.asarray(color, dtype=np.float32)
@@ -370,7 +370,7 @@ class Canvas:
         return wp, hp, round(self.px(cx) - wp / 2), round(self.px(cy) - hp / 2)
 
     def numerals(self, ref, x0, y0, wp, hp, mid, height, max_w, color, z):
-        """Route number as outlines: whole-pixel height, top/left edges on pixel boundaries, centred
+        """Route number as outlines: whole-pixel height, top/left edges on pixel boundaries, centered
         horizontally in the box and vertically on output-px row mid."""
         tp = TextPath((0, 0), str(ref), size=1, prop=SIGN_FONT)
         bb = tp.get_extents()
@@ -382,7 +382,7 @@ class Canvas:
         self.ax.add_patch(PathPatch(tf.transform_path(tp), facecolor=color, edgecolor="none", zorder=z))
 
     def shield(self, ref, cx, cy, size=1.0, z=9, dark=None):
-        """US route marker: white shield on a black rounded square (dark grey for secondary routes),
+        """US route marker: white shield on a black rounded square (dark gray for secondary routes),
         with a 1px white outline. The black margin is thicker than on the real sign (10/600 of it,
         under half a pixel here) so the square still reads at map size; everything is grid-fitted."""
         if NET == "I":
@@ -421,7 +421,7 @@ class Canvas:
         dark = ref in PRIMARY if dark is None else dark
         blue, red = ("#003f87", "#af1e2d") if dark else ("#5d83b8", "#cf6f79")
         edge = "#8a8a8a" if dark else "#a8a8a8"
-        # 1px grey edge: the same outline one pixel bigger all round, behind the white
+        # 1px gray edge: the same outline one pixel bigger all around, behind the white
         gx = lambda v: (x0 - 1 + v / 600 * (wp + 2)) / self.scale
         gy = lambda v: (y0 - 1 + v / 600 * (hp + 2)) / self.scale
         ax.add_patch(PathPatch(svg_path("outer", gx, gy), facecolor=edge, edgecolor="none", zorder=z))
@@ -454,7 +454,7 @@ class Canvas:
             m, ox, oy = font.mask(t["s"])
             if m is None:
                 continue
-            if t["rotation"]:                     # -90: reads top to bottom, centred on (x, y)
+            if t["rotation"]:                     # -90: reads top to bottom, centered on (x, y)
                 m = m.transpose(Image.Transpose.ROTATE_270)
                 im.paste(t["color"], (round(t["x"] - m.width / 2), round(t["y"] - m.height / 2)), m)
             else:
@@ -469,7 +469,7 @@ class Canvas:
 
 # ---- title & legend -------------------------------------------------------------------
 def draw_header(c, context=False, subtitle=None, others=False):
-    """Top-centre panel (over Canada): title, subtitle, and the line key in one row."""
+    """Top-center panel (over Canada): title, subtitle, and the line key in one row."""
     d = c.d
     st = NET_STYLE[NET]
     sub = subtitle or st["subtitle"]
@@ -488,7 +488,7 @@ def draw_header(c, context=False, subtitle=None, others=False):
     c.text(W / 2, y0 + d(72), sub, 18, color="#444444", ha="center")
     x, y = W / 2 - key_w / 2, y0 + d(112)
     for col, col2, label in keys:
-        if col2:                                  # "other routes": both pale colours, thin
+        if col2:                                  # "other routes": both pale colors, thin
             c.line([x, x + swatch / 2 - d(4)], [y, y], col, OTHER_W * 1.3, alpha=OTHER_ALPHA)
             c.line([x + swatch / 2 + d(4), x + swatch], [y, y], col2, OTHER_W * 1.3, alpha=OTHER_ALPHA)
         elif col == CONTEXT_COLOR:
@@ -681,7 +681,7 @@ def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed",
 
         Cost = label pixels under the (padded) shield + closeness to other routes.
         strict pass: only spots with no label overlap and no other route nearby.
-        relaxed pass: fills long unlabelled stretches, still picking the least-bad spot.
+        relaxed pass: fills long unlabeled stretches, still picking the least-bad spot.
         """
         w, h = c.shield_size(ref, size)
         mine = shields_of[ref]
