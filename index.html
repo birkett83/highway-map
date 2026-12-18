@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>US highway grid maps for GeoGuessr</title>
+<meta name="description" content="Maps of the US Numbered Highway and Interstate grids, for learning where route numbers put you in GeoGuessr.">
+<meta property="og:title" content="US highway grid maps for GeoGuessr">
+<meta property="og:description" content="Maps of the US Numbered Highway and Interstate grids, for learning where route numbers put you.">
+<meta property="og:image" content="https://birkett83.github.io/highway-map/maps/interstates_1440p.png">
+<style>
+  :root {
+    --ink: #1d1d1b; --muted: #5c5c58; --line: #e2e1dc; --paper: #f6f5f1; --card: #ffffff;
+    --us-ew: #6e3b1a; --us-ns: #d08c00; --i-ew: #b3261e; --i-ns: #1f4e9c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 48px 24px 64px; }
+  header { max-width: 760px; margin-bottom: 40px; }
+  h1 { font-size: 2.1rem; line-height: 1.2; margin: 0 0 16px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.45rem; margin: 56px 0 6px; display: flex; align-items: center; gap: 12px; }
+  h2 .swatch { display: inline-flex; gap: 4px; }
+  h2 .swatch i { display: block; width: 22px; height: 5px; border-radius: 3px; }
+  .lede { color: var(--muted); margin: 0 0 20px; max-width: 760px; }
+  p { margin: 0 0 12px; }
+  a { color: var(--i-ns); }
+  table { border-collapse: collapse; margin: 20px 0 8px; font-size: 0.95rem; background: var(--card);
+          border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { background: #efeee9; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 20px; }
+  figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+           overflow: hidden; display: flex; flex-direction: column; }
+  figure > a { display: block; aspect-ratio: 16 / 9; background: #e9e8e3; }
+  figure img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  figcaption { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  figcaption strong { font-size: 1rem; }
+  figcaption span { color: var(--muted); font-size: 0.92rem; }
+  .dl { margin-top: auto; padding-top: 6px; font-size: 0.9rem; display: flex; gap: 6px; flex-wrap: wrap; }
+  .dl a { text-decoration: none; color: var(--ink); border: 1px solid var(--line); border-radius: 999px;
+          padding: 3px 11px; background: #faf9f6; }
+  .dl a:hover { border-color: #b9b8b1; background: #fff; }
+  footer { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted);
+           font-size: 0.88rem; }
+  footer p { margin: 0 0 6px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>US highway grid maps for GeoGuessr</h1>
+  <p>The US has two rectangular highway grids, because of course it does. The numbering of both is remarkably
+     consistent, so a route number on a shield tells you roughly where in the country you are. Unfortunately the
+     two grids count in opposite directions:</p>
+  <table>
+    <tr><th></th><th>US routes</th><th>Interstates</th></tr>
+    <tr><td>Even numbers</td><td>run east–west, <b>increase southward</b><br>(US 2 near Canada, US 90 on the Gulf)</td>
+        <td>run east–west, <b>increase northward</b><br>(I‑10 on the Gulf, I‑90 near Canada)</td></tr>
+    <tr><td>Odd numbers</td><td>run north–south, <b>increase westward</b><br>(US 1 on the East Coast, US 101 on the West)</td>
+        <td>run north–south, <b>increase eastward</b><br>(I‑5 on the West Coast, I‑95 on the East)</td></tr>
+  </table>
+  <p>These maps are for learning the grids. Click a map to see it full size, or download it at 1080p, 1440p or 4K.</p>
+</header>
+
+<h2><span class="swatch"><i style="background:var(--us-ew)"></i><i style="background:var(--us-ns)"></i></span>US Numbered Highways</h2>
+<p class="lede">The original 1926 grid: routes ending in 0 run east–west and routes ending in 1 run north–south, with a few others filling the gaps.</p>
+<div class="grid" id="us"></div>
+
+<h2><span class="swatch"><i style="background:var(--i-ew)"></i><i style="background:var(--i-ns)"></i></span>Interstates</h2>
+<p class="lede">The grid of 0s and 5s laid over the top from 1956, numbered the other way round.</p>
+<div class="grid" id="i"></div>
+
+<h2>Infographics</h2>
+<p class="lede">Simplified 1600 × 900 versions with just the key routes, easy to share.</p>
+<div class="grid" id="info"></div>
+
+<footer>
+  <p>Route data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the ODbL.
+     Basemap: <a href="https://github.com/openmaptiles/positron-gl-style">Positron</a> style via
+     <a href="https://openfreemap.org">OpenFreeMap</a>, © <a href="https://openmaptiles.org">OpenMapTiles</a>.
+     The Interstate shield is a registered trademark of AASHTO.</p>
+  <p>Code on <a href="https://github.com/birkett83/highway-map">GitHub</a>, under CC0. If you reuse the maps,
+     keep the OpenStreetMap credit. Made with <a href="https://claude.com/claude-code">Claude Code</a>.</p>
+</footer>
+</main>
+
+<script>
+const REL = "https://github.com/birkett83/highway-map/releases/download/v0.1/";
+const variants = (base, other, otherName) => [
+  { stem: "", title: "Key routes", text: "The main grid on its own." },
+  { stem: "_all_routes", title: "All routes", text: "Every other route as faint lines, so you can see how the gaps fill in." },
+  { stem: "_all_routes_" + other, title: "All routes + " + otherName, text: "Plus the " + otherName + " in gray for context." },
+];
+function card(el, img, title, text, downloads) {
+  const fig = document.createElement("figure");
+  fig.innerHTML = `<a href="maps/${img}"><img src="maps/${img}" alt="${title}" loading="lazy"></a>
+    <figcaption><strong>${title}</strong><span>${text}</span>
+    <div class="dl">${downloads.map(([label, f]) => `<a href="${REL}${f}">${label}</a>`).join("")}</div></figcaption>`;
+  el.appendChild(fig);
+}
+for (const [id, base, other, otherName] of [["us", "us_highways", "interstates", "Interstates"],
+                                            ["i", "interstates", "us_routes", "US routes"]]) {
+  for (const v of variants(base, other, otherName)) {
+    card(document.getElementById(id), `${base}_1440p${v.stem}.png`, v.title, v.text,
+         ["1080p", "1440p", "4k"].map(r => [r === "4k" ? "4K" : r, `${base}_${r}${v.stem}.png`]));
+  }
+}
+card(document.getElementById("info"), "us_highways_infographic.png", "US Numbered Highways",
+     "Ten key routes of the original grid.", [["Download", "us_highways_infographic.png"]]);
+card(document.getElementById("info"), "interstates_infographic.png", "Interstates",
+     "Key routes of the grid of 0s and 5s.", [["Download", "interstates_infographic.png"]]);
+</script>
+</body>
+</html>
