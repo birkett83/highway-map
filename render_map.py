@@ -13,7 +13,8 @@ Route data: data/routes (extract_routes.py), with gap repairs from bridge_gaps.p
 """
 import argparse, json, math, os, pathlib, re, subprocess, time
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
+import freetype
 import matplotlib
 matplotlib.use("Agg")
 matplotlib.rcParams.update({"text.hinting": "native", "text.hinting_factor": 1})
@@ -72,48 +73,151 @@ def is_ew(ref):
 
 # ---- basemap -------------------------------------------------------------------
 FONTS = HERE / "fonts"
-LABEL_FONTS = {"Noto Sans Regular": FONTS / "NotoSans-Regular.ttf", "Noto Sans Bold": FONTS / "NotoSans-Bold.ttf"}
+LABEL_FONTS = {"normal": FONTS / "NotoSans-Regular.ttf", "medium": FONTS / "NotoSans-Medium.ttf",
+               "bold": FONTS / "NotoSans-Bold.ttf"}
 # Our own label colours (text, halo): darker than Positron's for contrast at small sizes.
 LABEL_COLORS = {"water_name_point_label": "#3f5487", "label_state": "#555555"}
 LABEL_TEXT = "#1a1a1a"
 LABEL_BASELINE = 0.28        # bottom-anchored labels: baseline this many em above the anchor
 
 
+def disc(diameter, ss=8):
+    """Anti-aliased disc mask centred on the middle of a pixel: (L image, offset from that pixel)."""
+    n = 2 * math.ceil(diameter / 2 + 0.5) + 1                 # odd size, so the centre is a pixel centre
+    big = Image.new("L", (n * ss, n * ss))
+    c, r = n * ss / 2, diameter * ss / 2
+    ImageDraw.Draw(big).ellipse((c - r, c - r, c + r, c + r), fill=255)
+    return big.reduce(ss), n // 2
+
+
+class HintedFont:
+    """Text through FreeType's auto-hinter (freetype-py). Noto Sans' own hinting only snaps heights,
+    so at 15 px a stem is ~1.6 px wide and always smears over two pixel columns; the auto-hinter in
+    normal mode also fits stem widths and positions to whole pixels. Glyphs are placed at whole-pixel
+    hinted advances, so every letter starts on the grid."""
+    FLAGS = freetype.FT_LOAD_RENDER | freetype.FT_LOAD_FORCE_AUTOHINT | freetype.FT_LOAD_TARGET_NORMAL
+
+    def __init__(self, path, size):
+        self.face = freetype.Face(str(path))
+        self.face.set_pixel_sizes(0, size)
+        m = self.face.size
+        self.asc, self.desc = (m.ascender + 32) >> 6, (-m.descender + 32) >> 6
+        self.glyphs = {}
+
+    def glyph(self, ch):
+        if ch not in self.glyphs:
+            self.face.load_char(ch, self.FLAGS)
+            g = self.face.glyph; b = g.bitmap
+            bmp = (np.array(b.buffer, np.uint8).reshape(b.rows, b.pitch)[:, :b.width] if b.rows
+                   else np.zeros((0, 0), np.uint8))
+            self.glyphs[ch] = (bmp, g.bitmap_left, g.bitmap_top, (g.advance.x + 32) >> 6)
+        return self.glyphs[ch]
+
+    def getlength(self, text):
+        return sum(self.glyph(ch)[3] for ch in text)
+
+    def getmetrics(self):
+        return self.asc, self.desc
+
+    def mask(self, text):
+        """(L image of the text, its offset from the pen origin on the baseline)."""
+        placed, pen = [], 0
+        for ch in text:
+            bmp, left, top, adv = self.glyph(ch)
+            if bmp.size:
+                placed.append((bmp, pen + left, -top))
+            pen += adv
+        if not placed:
+            return None, 0, 0
+        x0 = min(x for _, x, _ in placed); y0 = min(y for _, _, y in placed)
+        x1 = max(x + b.shape[1] for b, x, _ in placed); y1 = max(y + b.shape[0] for b, _, y in placed)
+        out = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        for b, x, y in placed:
+            sl = out[y - y0:y - y0 + b.shape[0], x - x0:x - x0 + b.shape[1]]
+            np.maximum(sl, b, out=sl)
+        return Image.fromarray(out, "L"), x0, y0
+
+
+def label_font(weight, size_px, _cache={}):
+    key = (weight, size_px)
+    if key not in _cache:
+        _cache[key] = HintedFont(LABEL_FONTS[weight], size_px)
+    return _cache[key]
+
+
+def text_origin(font, text, x, y, ha="center", va="baseline"):
+    """Whole-pixel (left, baseline) for text aligned at (x, y): centring a text of odd width would
+    otherwise start it half a pixel off the grid."""
+    width = font.getlength(text)
+    left = round(x - {"left": 0, "center": width / 2, "right": width}[ha])
+    asc, desc = font.getmetrics()
+    base = round(y + {"baseline": 0, "top": asc, "center": (asc - desc) / 2}[va])
+    return left, base
+
+
+def halo_of(mask, stroke):
+    """The text mask grown by a round brush of radius `stroke` px (a padded copy), and its offset."""
+    a = np.pad(np.asarray(mask, np.uint8), stroke)
+    out = a.copy()
+    r = stroke + 0.5
+    for dy in range(-stroke, stroke + 1):
+        for dx in range(-stroke, stroke + 1):
+            d = math.hypot(dx, dy)
+            if d == 0 or d > r:
+                continue
+            w = min(1.0, r - d)                      # soften the rim of the brush
+            shifted = np.roll(np.roll(a, dy, 0), dx, 1)
+            np.maximum(out, (shifted * w).astype(np.uint8), out=out)
+    out = np.minimum(out.astype(np.int32) * 2, 255).astype(np.uint8)   # opaque core, soft outer rim
+    # fill enclosed holes (the insides of O, e, a...) so a route can't show through a letter
+    solid = Image.fromarray(np.pad((out >= 250).astype(np.uint8) * 255, 1), "L").copy()   # writable copy
+    ImageDraw.floodfill(solid, (0, 0), 128)
+    holes = np.asarray(solid)[1:-1, 1:-1] == 0              # not reachable from outside
+    out[holes] = 255
+    return Image.fromarray(out, "L"), -stroke
+
+
 def freetype_labels(folder, out_w, out_h, pr):
     """Draw the labels MapLibre placed (labels.json) with FreeType hinting via Pillow: whole-pixel
     baselines and centres, a white halo, and pixel-snapped dots for cities. Returns an RGBA image."""
-    from PIL import ImageDraw, ImageFont
     doc = json.loads((folder / "labels.json").read_text())
     halo = Image.new("L", (out_w, out_h))                     # halo coverage
     ink = Image.new("L", (out_w, out_h))                      # text/dot coverage
     color = Image.new("RGB", (out_w, out_h), LABEL_TEXT)
-    hd, idr, cd = ImageDraw.Draw(halo), ImageDraw.Draw(ink), ImageDraw.Draw(color)
-    stroke = max(1, round(1.4 * pr))
+    cd = ImageDraw.Draw(color)
+    stroke = max(1, round(2.6 * pr))                      # halo radius: wide enough to cut routes cleanly
     fonts = {}
     for lab in doc["labels"]:
         rule = doc["layers"][lab["layer"]]
         key = (rule["font"], round(rule["size"]))
         if key not in fonts:
-            fonts[key] = ImageFont.truetype(str(LABEL_FONTS[rule["font"]]), key[1])
+            # map labels in Medium: auto-hinted Regular comes out too light (1px stems)
+            fonts[key] = label_font("bold" if "Bold" in rule["font"] else "medium", key[1])
         font = fonts[key]
         text = lab["text"].upper() if rule["uppercase"] else lab["text"]
         col = LABEL_COLORS.get(lab["layer"], LABEL_TEXT)
         x, y = lab["x"], lab["y"]
-        if rule["icon"]:                                       # city dot, centred on a pixel
-            r = max(1, round(rule["icon"] / 2 - 1))
-            cx, cy = round(x - 0.5), round(y - 0.5)
-            hd.ellipse((cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1), fill=255)
-            idr.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
-            cd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=col)
+        if rule["icon"]:                                       # city dot, centred on a pixel centre
+            cx, cy = math.floor(x), math.floor(y)
+            dia = max(2.5, rule["icon"] * 0.85)
+            for img, extra in ((halo, 2.0), (ink, 0.0)):
+                mask, off = disc(dia + extra)
+                img.paste(255, (cx - off, cy - off), mask)
+            cd.ellipse((cx - 3, cy - 3, cx + 3, cy + 3), fill=col)
         if rule["anchor"] == "bottom":
-            pos, anchor = (round(x), round(y + rule["offset"][1] - LABEL_BASELINE * rule["size"])), "ms"
+            pos = text_origin(font, text, x, y + rule["offset"][1] - LABEL_BASELINE * rule["size"])
         else:
-            pos, anchor = (round(x), round(y)), "mm"
-        hd.text(pos, text, font=font, anchor=anchor, fill=255, stroke_width=stroke, stroke_fill=255)
-        idr.text(pos, text, font=font, anchor=anchor, fill=255)
-        cd.text(pos, text, font=font, anchor=anchor, fill=col)
+            pos = text_origin(font, text, x, y, va="center")
+        m, ox, oy = font.mask(text)
+        if m is None:
+            continue
+        px, py = pos[0] + ox, pos[1] + oy
+        hm, ho = halo_of(m, stroke)
+        halo.paste(255, (px + ho, py + ho), hm)
+        ink.paste(255, (px, py), m)
+        color.paste(col, (px, py), m)
     # composite: white halo, then coloured text on top
-    h = np.asarray(halo, dtype=np.float32) / 255 * 0.9
+    h = np.asarray(halo, dtype=np.float32) / 255
     a = np.asarray(ink, dtype=np.float32) / 255
     rgb = np.asarray(color, dtype=np.float32)
     alpha = a + h * (1 - a)
@@ -234,6 +338,7 @@ class Canvas:
         self.fig = plt.figure(figsize=(out_w / 72, out_h / 72), dpi=72)
         self.ax = self.fig.add_axes([0, 0, 1, 1])
         self.ax.set_xlim(0, W); self.ax.set_ylim(H, 0); self.ax.axis("off")
+        self.texts = []
 
     def d(self, v):   # design px -> map px (for geometry)
         return v * self.k / self.scale
@@ -324,14 +429,30 @@ class Canvas:
                                          facecolor="white", edgecolor="#c8c8c8", alpha=0.97,
                                          lw=self.pt(1), zorder=15))
 
-    def text(self, x, y, s, size, **kw):
-        kw.setdefault("color", "#222222"); kw.setdefault("va", "center"); kw.setdefault("zorder", 16)
-        self.ax.text(x, y, s, fontsize=self.pt(size), **kw)
+    def text(self, x, y, s, size, color="#222222", ha="left", va="center", fontweight="normal", rotation=0):
+        """Panel text. Collected here and drawn onto the saved PNG by draw_texts() with FreeType
+        hinting (Noto Sans, like the map labels), at whole-pixel positions."""
+        self.texts.append(dict(x=self.px(x), y=self.px(y), s=s, size=round(self.pt(size)), color=color,
+                               ha=ha, va=va, weight=fontweight, rotation=rotation))
 
     def text_w(self, s, size, weight="normal"):
         """Width of c.text(s, size) in map px."""
-        tp = TextPath((0, 0), s, size=self.pt(size), prop=FontProperties(weight=weight))
-        return tp.get_extents().width / self.scale
+        return label_font(weight, round(self.pt(size))).getlength(s) / self.scale
+
+    def draw_texts(self, path):
+        im = Image.open(path).convert("RGB")
+        for t in self.texts:
+            font = label_font(t["weight"], t["size"])
+            m, ox, oy = font.mask(t["s"])
+            if m is None:
+                continue
+            if t["rotation"]:                     # -90: reads top to bottom, centred on (x, y)
+                m = m.transpose(Image.Transpose.ROTATE_270)
+                im.paste(t["color"], (round(t["x"] - m.width / 2), round(t["y"] - m.height / 2)), m)
+            else:
+                left, base = text_origin(font, t["s"], t["x"], t["y"], t["ha"], t["va"])
+                im.paste(t["color"], (left + ox, base + oy), m)
+        im.save(path)
 
     def line(self, xs, ys, color, width, **kw):
         kw.setdefault("zorder", 16.5); kw.setdefault("solid_capstyle", "round")
@@ -602,6 +723,7 @@ def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", o
     print(f"shields: {len(placed) - 2}")
 
     c.fig.savefig(out, dpi=72)
+    c.draw_texts(out)
     plt.close(c.fig)
     Image.open(out).convert("RGB").save(out, optimize=True)
     print(f"wrote {out} in {time.time() - t0:.0f}s")
@@ -614,7 +736,7 @@ if __name__ == "__main__":
     ap.add_argument("--style", choices=["detailed", "infographic"], default="detailed")
     ap.add_argument("--width", type=int, help="default 3840 (detailed) / 1600 (infographic)")
     ap.add_argument("--ui", type=float, help="default 1.3 (detailed) / 2.2 (infographic)")
-    ap.add_argument("--label-scale", type=float, default=1.2, help="multiply basemap (city/state) label sizes")
+    ap.add_argument("--label-scale", type=float, default=1.25, help="multiply basemap (city/state) label sizes")
     ap.add_argument("--other-routes", action="store_true", help="draw every other route of the network as faint lines")
     ap.add_argument("--labels", choices=["freetype", "maplibre"], default="freetype",
                     help="draw basemap labels with FreeType hinting (crisper) or keep MapLibre's own")
