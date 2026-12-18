@@ -17,16 +17,17 @@ The two grids run in opposite directions:
 | File | What it is |
 |---|---|
 | `us_highways_1440p.png` | US routes, 2560 × 1440 |
-| `us_highways_1440p_interstates.png` | Same, with Interstates as faint gray lines for context |
 | `us_highways_1440p_all_routes.png` | With every other US route as faint lines |
 | `us_highways_1440p_all_routes_interstates.png` | With every other US route and the Interstates |
 | `us_highways_infographic.png` | Simplified 1600 × 900 version with ten key routes |
 | `interstates_1440p.png` | Interstates, 2560 × 1440 |
+| `interstates_1440p_all_routes.png` | With every other Interstate as faint lines |
+| `interstates_1440p_all_routes_us_routes.png` | With every other Interstate and the US routes |
 | `interstates_infographic.png` | Simplified Interstate version |
 
 ## How it was made
 
-This project was generated with [Claude Code](https://claude.com/claude-code), directed by a human. The code, images and this README were written by Claude.
+This project was made by [Claude Code](https://claude.com/claude-code), prompted by me. All code, images and most of this README were written by Claude. I haven't read the code, I haven't checked the dependencies, I ran it in a dev-container to mitigate supply-chain risk. All vibes all the time, use at your own risk.
 
 1. **Route data:** the routes come from OpenStreetMap route relations (`network=US:US` and `network=US:I`), read from a local OSM extract. `extract_routes.py` gathers each route's roads, including its per-state child relations and directional splits such as US 31E/31W. It skips business, alternate and truck routes.
 2. **Gap repair:** OSM's route tagging has a few breaks, for example through Yellowstone and at Memphis. `bridge_gaps.py` finds each break and joins the ends along the shortest path on the real road network. Real gaps are left alone (`geo.REAL_GAPS`): US 2's break through Canada, Interstates still being built in pieces such as I-69, and numbers used twice such as the two I-76s.
@@ -61,6 +62,7 @@ osmium tags-filter osm/conus.osm.pbf w/highway=motorway,trunk,primary,secondary,
 
 .venv/bin/python render_map.py us_highways_1440p.png --width 2560
 .venv/bin/python render_map.py interstates_1440p.png --width 2560 --network I
+.venv/bin/python render_map.py us_highways_1440p_all_routes_interstates.png --width 2560 --other-routes --other-network
 ```
 
 Useful `render_map.py` options:
@@ -72,7 +74,7 @@ Useful `render_map.py` options:
 | `--ui X` | Size of shields, lines and text (default 1.3) |
 | `--label-scale X` | Size of city and state labels (default 1.25) |
 | `--labels maplibre` | Use MapLibre's own (softer) label rendering instead of FreeType |
-| `--interstates` | Show Interstates as faint gray lines from the basemap |
+| `--other-network` | Show the other network as gray lines for context: Interstates on the US map, US routes on the Interstate map |
 | `--other-routes` | Draw every other route of the network as faint lines, without shields |
 | `--style infographic` | The simplified version |
 

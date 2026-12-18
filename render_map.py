@@ -40,9 +40,7 @@ NS_COLOR = "#1f4e9c"     # north-south: deep blue
 EW_SECOND = "#d98a80"
 NS_SECOND = "#86a3d1"
 OTHER_W, OTHER_ALPHA = 1.2, 0.75             # all other US routes (--other-routes)
-INTERSTATE_COLOR = "#b4b4b4"                # basemap motorway line: colour, width (CSS px)
-INTERSTATE_W = 1.4
-INTERSTATE_BOLD = ("#a6a6a6", 2.2)          # with --other-routes, so they show through the pale mesh
+CONTEXT_COLOR, CONTEXT_W = "#a9a9a9", 1.8    # --other-network: the other network as plain gray lines
 LINE_W = {True: 3.0, False: 2.0}           # primary / secondary route line width
 CASING = 2.0                                # white outline added around route lines
 SHIELD_H = 32                               # primary shield height (square sign, like the real 24"x24")
@@ -57,13 +55,13 @@ NET_STYLE = {
     "US": dict(title="US Numbered Highways", subtitle="The original grid as signed today",
                legend_ns=(101, 71, 41, 11, 1), legend_ew=(10, 40, 70, 90),
                info_subtitle="Key routes of the original grid", info_routes=[20, 40, 60, 90, 1, 11, 41, 61, 81, 101],
-               info_ns=(101, 81, 41, 11, 1), info_ew=(20, 40, 60, 90), others="Other US routes",
+               info_ns=(101, 81, 41, 11, 1), info_ew=(20, 40, 60, 90), others="Other US routes", context="Interstates, for context",
                note="Only key routes are highlighted. Other numbers usually fit between their neighbors, "
                     "e.g. US\u00a036 runs between US\u00a030 and US\u00a040."),
     "I": dict(title="Interstate Highways", subtitle="The grid of 0s and 5s",
               legend_ns=(5, 25, 55, 75, 95), legend_ew=(90, 70, 40, 10),
               info_subtitle="Key routes of the grid", info_routes=[10, 40, 70, 90, 5, 25, 35, 55, 75, 95],
-              info_ns=(5, 25, 55, 75, 95), info_ew=(90, 70, 40, 10), others="Other Interstates",
+              info_ns=(5, 25, 55, 75, 95), info_ew=(90, 70, 40, 10), others="Other Interstates", context="US routes, for context",
               note="Only key routes are highlighted. Other numbers usually fit between their neighbors, "
                    "e.g. I\u201164 runs between I\u201140 and I\u201170."),
 }
@@ -231,20 +229,18 @@ def freetype_labels(folder, out_w, out_h, pr):
     return Image.fromarray(np.dstack([out_rgb, alpha * 255]).round().astype(np.uint8), "RGBA")
 
 
-def basemap(out_w, out_h, scale, ui, interstates=False, label_scale=1.0, minimal=False, labels="freetype"):
+def basemap(out_w, out_h, scale, ui, label_scale=1.0, minimal=False, labels="freetype"):
     """Render (or reuse) Positron chunks for this output size; return (base, labels) RGBA."""
     pr = round(LABEL_PR * ui * out_w / 3840, 2)   # 1600 CSS px * 0.01 steps keeps chunk sizes integral
     world_out = WORLD * scale
     zoom = math.log2(world_out / (512 * pr))
-    mw = f"motorways={INTERSTATE_BOLD[1]},{INTERSTATE_BOLD[0]}" if interstates == "bold" else "motorways"
     folder = DATA / (f"positron_{out_w}x{out_h}_{pr:g}_f{W}"
-                     + (("_motorways_bold" if interstates == "bold" else "_motorways") if interstates else "")
                      + (f"_labels{label_scale:g}" if label_scale != 1 else "") + ("_minimal" if minimal else ""))
     if not list(folder.glob("labels_*.png")):
         env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
         subprocess.run(["node", str(HERE / "basemap" / "render_basemap.mjs"), str(WEST), str(NORTH),
                         str(out_w), str(out_h), str(folder), f"{zoom:.5f}", f"{pr:g}"]
-                       + ([mw] if interstates else []) + (["minimal"] if minimal else [])
+                       + (["minimal"] if minimal else [])
                        + [f"labelscale={label_scale:g}"],
                        check=True, env=env)
     if labels == "freetype" and not minimal:
@@ -468,7 +464,7 @@ class Canvas:
 
 
 # ---- title & legend -------------------------------------------------------------------
-def draw_header(c, interstates=False, subtitle=None, others=False):
+def draw_header(c, context=False, subtitle=None, others=False):
     """Top-centre panel (over Canada): title, subtitle, and the line key in one row."""
     d = c.d
     st = NET_STYLE[NET]
@@ -476,9 +472,8 @@ def draw_header(c, interstates=False, subtitle=None, others=False):
     keys = [(EW_COLOR, None, "Even numbers run east–west"), (NS_COLOR, None, "Odd numbers run north–south")]
     if others:
         keys.append((EW_SECOND, NS_SECOND, st["others"]))
-    if interstates:
-        keys.append((INTERSTATE_BOLD[0] if interstates == "bold" else INTERSTATE_COLOR, None,
-                     "Interstates, for context"))
+    if context:
+        keys.append((CONTEXT_COLOR, None, st["context"]))
     swatch, gap, between = d(40), d(12), d(34)
     key_w = sum(swatch + gap + c.text_w(k[2], 17) for k in keys) + between * (len(keys) - 1)
     width = max(c.text_w(st["title"], 36, "bold"), c.text_w(sub, 18), key_w) + 2 * d(30)
@@ -492,8 +487,8 @@ def draw_header(c, interstates=False, subtitle=None, others=False):
         if col2:                                  # "other routes": both pale colours, thin
             c.line([x, x + swatch / 2 - d(4)], [y, y], col, OTHER_W * 1.3, alpha=OTHER_ALPHA)
             c.line([x + swatch / 2 + d(4), x + swatch], [y, y], col2, OTHER_W * 1.3, alpha=OTHER_ALPHA)
-        elif label == "Interstates, for context":   # matches the basemap's motorway line
-            c.line([x, x + swatch], [y, y], col, 1.6 * (INTERSTATE_BOLD[1] / INTERSTATE_W if interstates == "bold" else 1))
+        elif col == CONTEXT_COLOR:
+            c.line([x, x + swatch], [y, y], col, CONTEXT_W)
         else:
             c.line([x, x + swatch], [y, y], col, LINE_W[True] * 1.3)
         c.text(x + swatch + gap, y, label, 17)
@@ -571,7 +566,7 @@ def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11):
 
 
 # ---- main ----------------------------------------------------------------------------
-def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", other_routes=False, net="US",
+def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed", other_routes=False, net="US",
          labels="freetype"):
     global NET, PRIMARY, SECONDARY
     NET, PRIMARY, SECONDARY = net, geo.NETWORKS[net]["primary"], geo.NETWORKS[net]["secondary"]
@@ -582,9 +577,7 @@ def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", o
     out_h = round(H * scale)
     k = ui * out_w / 3840
     print(f"output {out_w}x{out_h}px (scale {scale:.3f}, ui {k:.2f})")
-    if interstates and other_routes:
-        interstates = "bold"                 # thicker, so they show through the pale route mesh
-    base, labels = basemap(out_w, out_h, scale, ui, interstates, label_scale, minimal=info, labels=labels)
+    base, labels = basemap(out_w, out_h, scale, ui, label_scale, minimal=info, labels=labels)
 
     c = Canvas(out_w, out_h, scale, k)
     ax = c.ax
@@ -618,6 +611,18 @@ def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", o
                         solid_joinstyle="round", zorder=1.5)
         print(f"other routes: {len(files)}")
 
+    # the other network (Interstates on the US map, US routes on the Interstate map): plain gray
+    # lines for context, above the pale other routes and below the main grid
+    if other_network:
+        other_net = {"US": "I", "I": "US"}[net]
+        refs = geo.available(other_net)
+        for ref in refs:
+            for p in parts(load_route(ref, other_net)):
+                x, y = p.xy
+                ax.plot(x, y, color=CONTEXT_COLOR, lw=c.pt(CONTEXT_W), solid_capstyle="round",
+                        solid_joinstyle="round", zorder=1.7)
+        print(f"context ({other_net}): {len(refs)} routes")
+
     # lines: secondary underneath, each with a white casing
     for primary in (False, True):
         for ref, geom in routes.items():
@@ -634,13 +639,13 @@ def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", o
     # panels first, so shields avoid them
     if info:   # panels are scaled down relative to the map symbols
         c.k = k * TITLE_SCALE_INFO
-        placed = [draw_header(c, interstates, st["info_subtitle"])]
+        placed = [draw_header(c, other_network, st["info_subtitle"])]
         c.k = k * LEGEND_SCALE_INFO
         placed.append(draw_legend(c, W - c.d(10), H - c.d(10), st["info_ns"], st["info_ew"], st["note"],
                                   credit_size=11 * TITLE_SCALE_INFO / LEGEND_SCALE_INFO))
         c.k = k
     else:
-        placed = [draw_header(c, interstates, others=other_routes),
+        placed = [draw_header(c, other_network, others=other_routes),
                   draw_legend(c, W - c.d(10), H - c.d(10), st["legend_ns"], st["legend_ew"],
                               st["note"] + (" The rest are drawn as faint lines." if other_routes else ""))]
     c.k = k
@@ -777,8 +782,10 @@ if __name__ == "__main__":
     ap.add_argument("--other-routes", action="store_true", help="draw every other route of the network as faint lines")
     ap.add_argument("--labels", choices=["freetype", "maplibre"], default="freetype",
                     help="draw basemap labels with FreeType hinting (crisper) or keep MapLibre's own")
-    ap.add_argument("--interstates", action="store_true", help="show Interstates/freeways as faint grey lines")
+    ap.add_argument("--other-network", action="store_true",
+                    help="show the other network for context as gray lines: Interstates on the US map, "
+                         "US routes on the Interstate map")
     a = ap.parse_args()
     info = a.style == "infographic"
     main(a.output, a.width or (1600 if info else 3840), a.ui or (2.2 if info else 1.3),
-         a.interstates, a.label_scale, a.style, a.other_routes, a.network, a.labels)
+         a.other_network, a.label_scale, a.style, a.other_routes, a.network, a.labels)
