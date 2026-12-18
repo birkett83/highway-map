@@ -17,7 +17,8 @@
   body { margin: 0; background: var(--paper); color: var(--ink);
          font: 16px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; }
   main { max-width: 1180px; margin: 0 auto; padding: 48px 24px 64px; }
-  header { max-width: 760px; margin-bottom: 40px; }
+  header { max-width: 760px; margin-bottom: 8px; }
+  #about { max-width: 760px; }
   h1 { font-size: 2.1rem; line-height: 1.2; margin: 0 0 16px; letter-spacing: -0.01em; }
   h2 { font-size: 1.45rem; margin: 56px 0 6px; display: flex; align-items: center; gap: 12px; }
   h2 .swatch { display: inline-flex; gap: 4px; }
@@ -53,6 +54,25 @@
 <main>
 <header>
   <h1>US highway grid maps for GeoGuessr</h1>
+  <p>Spot a route shield, and the number tells you roughly where in the US you are. These maps are for learning
+     the two grids. Click a map to see it full size, or download it at 1080p, 1440p or 4K.
+     <a href="#about">Why two grids?</a></p>
+</header>
+
+<h2><span class="swatch"><i style="background:var(--us-ew)"></i><i style="background:var(--us-ns)"></i></span>US Numbered Highways</h2>
+<p class="lede">The original 1926 grid: routes ending in 0 run east–west and routes ending in 1 run north–south, with a few others filling the gaps.</p>
+<div class="grid" id="us"></div>
+
+<h2><span class="swatch"><i style="background:var(--i-ew)"></i><i style="background:var(--i-ns)"></i></span>Interstates</h2>
+<p class="lede">The grid of 0s and 5s laid over the top from 1956, numbered the other way round.</p>
+<div class="grid" id="i"></div>
+
+<h2>Infographics</h2>
+<p class="lede">Simplified 1600 × 900 versions with just the key routes, easy to share.</p>
+<div class="grid" id="info"></div>
+
+<section id="about">
+  <h2>Why two grids?</h2>
   <p>The US has two rectangular highway grids, because of course it does. What could be more American than
      highways and <a href="https://en.wikipedia.org/wiki/Public_Land_Survey_System">rectangular grids</a>? They liked
      rectangular grids and highways so much they put
@@ -75,20 +95,7 @@
     <tr><td>Odd numbers</td><td>run north–south, <b>increase westward</b><br>(US 1 on the East Coast, US 101 on the West)</td>
         <td>run north–south, <b>increase eastward</b><br>(I‑5 on the West Coast, I‑95 on the East)</td></tr>
   </table>
-  <p>Click a map to see it full size, or download it at 1080p, 1440p or 4K.</p>
-</header>
-
-<h2><span class="swatch"><i style="background:var(--us-ew)"></i><i style="background:var(--us-ns)"></i></span>US Numbered Highways</h2>
-<p class="lede">The original 1926 grid: routes ending in 0 run east–west and routes ending in 1 run north–south, with a few others filling the gaps.</p>
-<div class="grid" id="us"></div>
-
-<h2><span class="swatch"><i style="background:var(--i-ew)"></i><i style="background:var(--i-ns)"></i></span>Interstates</h2>
-<p class="lede">The grid of 0s and 5s laid over the top from 1956, numbered the other way round.</p>
-<div class="grid" id="i"></div>
-
-<h2>Infographics</h2>
-<p class="lede">Simplified 1600 × 900 versions with just the key routes, easy to share.</p>
-<div class="grid" id="info"></div>
+</section>
 
 <footer>
   <p>Route data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the ODbL.
