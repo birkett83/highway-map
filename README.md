@@ -18,9 +18,9 @@ The two grids run in opposite directions:
 
 ## Images
 
-[![The Interstate grid at 1080p](https://github.com/birkett83/highway-map/releases/download/v0.1/interstates_1080p.png)](https://github.com/birkett83/highway-map/releases/tag/v0.1)
+[![The Interstate grid at 1080p](https://github.com/birkett83/highway-map/releases/download/v0.1/interstates_1080p.png)](https://birkett83.github.io/highway-map/)
 
-The finished maps, at 1080p, 1440p and 4K plus simplified infographics, are attached to the [releases](https://github.com/birkett83/highway-map/releases).
+See all the maps in the [gallery](https://birkett83.github.io/highway-map/), with downloads at 1080p, 1440p and 4K plus simplified infographics. The files themselves are attached to the [releases](https://github.com/birkett83/highway-map/releases).
 
 ## How it was made
 
