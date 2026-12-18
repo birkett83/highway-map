@@ -17,8 +17,8 @@ BRIDGES = DATA / "bridges"
 # "US" = US Numbered Highways, "I" = Interstates.
 # primary: the grid (big shields); secondary: gap fillers (lighter lines, smaller shields).
 NETWORKS = {
-    "US": {"primary": [10, 20, 30, 40, 50, 60, 70, 80, 90, 1, 11, 21, 31, 41, 51, 61, 71, 81, 91, 101],
-           "secondary": [2, 6, 12, 89, 93, 95, 97, 191, 395]},
+    "US": {"primary": [10, 20, 30, 40, 50, 60, 70, 80, 90, 1, 11, 21, 31, 41, 51, 61, 71, 81, 85, 89, 95, 101],
+           "secondary": [2, 12, 91, 93, 97, 191, 395]},
     "I": {"primary": [10, 20, 30, 40, 70, 80, 90, 5, 15, 25, 35, 45, 55, 65, 75, 85, 95],
           "secondary": [8, 26, 29, 59, 64, 81, 84, 94]},
 }

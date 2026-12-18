@@ -2,7 +2,7 @@
 
 Maps of the two US highway grids. Each one is drawn over a muted basemap, with route shields placed along each line.
 
-- **US Numbered Highways:** every route ending in 0 (east–west) and in 1 (north–south) as signed today, plus a few gap-filling routes in the West.
+- **US Numbered Highways:** every route ending in 0 (east–west) and in 1 (north–south) as signed today, with US 85, US 89 and US 95 filling the wide gaps in the West (where US 91 is short), plus a few lighter gap-filling routes.
 - **Interstates:** every route ending in 0 (east–west) and in 5 (north–south), plus a few long gap-fillers.
 
 The two grids run in opposite directions:
