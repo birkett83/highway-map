@@ -42,6 +42,8 @@
   .dl a { text-decoration: none; color: var(--ink); border: 1px solid var(--line); border-radius: 999px;
           padding: 3px 11px; background: #faf9f6; }
   .dl a:hover { border-color: #b9b8b1; background: #fff; }
+  .xkcd { display: block; margin: 20px 0 22px; }
+  .xkcd img { display: block; max-width: 100%; height: auto; }
   footer { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted);
            font-size: 0.88rem; }
   footer p { margin: 0 0 6px; }
@@ -51,9 +53,21 @@
 <main>
 <header>
   <h1>US highway grid maps for GeoGuessr</h1>
-  <p>The US has two rectangular highway grids, because of course it does. The numbering of both is remarkably
-     consistent, so a route number on a shield tells you roughly where in the country you are. Unfortunately the
-     two grids count in opposite directions:</p>
+  <p>The US has two rectangular highway grids, because of course it does. What could be more American than
+     highways and <a href="https://en.wikipedia.org/wiki/Public_Land_Survey_System">rectangular grids</a>? They liked
+     rectangular grids and highways so much they put
+     <a href="https://en.wikipedia.org/wiki/Interstate_Highway_System">grids</a> in their
+     <a href="https://en.wikipedia.org/wiki/United_States_Numbered_Highway_System">grids</a>. In one of those rare
+     instances where American engineering aptitude overcame politics (presumably, there's always politics) the
+     numbering of these highways is remarkably consistent. Unfortunately the two overlapping grids do it in opposite
+     directions, proving once again that xkcd can never be ignored.</p>
+  <a class="xkcd" href="https://xkcd.com/927/"><img src="https://imgs.xkcd.com/comics/standards.png"
+     alt="xkcd 927: Standards"
+     title="Fortunately, the charging one has been solved now that we've all standardized on mini-USB. Or is it micro-USB? Shit."></a>
+  <p>This presents an opportunity for players of the popular online game
+     <a href="https://www.geoguessr.com">GeoGuessr</a>: spot a route shield, and the number tells you roughly where
+     in the country you are. These maps are for learning the grids.</p>
+  <p>The two grids run in opposite directions:</p>
   <table>
     <tr><th></th><th>US routes</th><th>Interstates</th></tr>
     <tr><td>Even numbers</td><td>run east–west, <b>increase southward</b><br>(US 2 near Canada, US 90 on the Gulf)</td>
@@ -61,7 +75,7 @@
     <tr><td>Odd numbers</td><td>run north–south, <b>increase westward</b><br>(US 1 on the East Coast, US 101 on the West)</td>
         <td>run north–south, <b>increase eastward</b><br>(I‑5 on the West Coast, I‑95 on the East)</td></tr>
   </table>
-  <p>These maps are for learning the grids. Click a map to see it full size, or download it at 1080p, 1440p or 4K.</p>
+  <p>Click a map to see it full size, or download it at 1080p, 1440p or 4K.</p>
 </header>
 
 <h2><span class="swatch"><i style="background:var(--us-ew)"></i><i style="background:var(--us-ns)"></i></span>US Numbered Highways</h2>
