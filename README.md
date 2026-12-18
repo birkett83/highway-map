@@ -35,19 +35,33 @@ This project was made by [Claude Code](https://claude.com/claude-code), prompted
 4. **Basemap:** the [Positron](https://github.com/openmaptiles/positron-gl-style) style with [OpenFreeMap](https://openfreemap.org) vector tiles, rendered locally with MapLibre GL in headless Chromium (`basemap/render_basemap.mjs`). MapLibre decides which city and country labels fit and where. `render_map.py` then draws the text itself through FreeType's auto-hinter (via freetype-py), which snaps letter stems to whole pixels, so it's crisper than MapLibre's own text at this size. The panel text is drawn the same way. Labels sit above the routes, and the shields avoid them.
 5. **Map:** `render_map.py` draws the routes and shields and adds the legend. It places each shield where it avoids labels, crossings and other shields. The shield outlines come from the Wikimedia Commons sign drawings (`File:US_20.svg`, `File:I-90.svg`). They're grid-fitted to the pixel size they're drawn at, so they stay crisp.
 
-## Running it
+## Requirements
 
-You need [osmium-tool](https://osmcode.org/osmium-tool/) (`apt install osmium-tool`), Python 3 and Node.js.
+These maps were made in a Debian 13 dev container with Python 3.15 and Node.js 26. The container image already had Python and Node; the rest was installed by the commands below and under [Running it](#running-it).
+
+- **[osmium-tool](https://osmcode.org/osmium-tool/)** (`apt install osmium-tool`) cuts the OSM file down to the lower 48 and the roads needed.
+- **Python 3**, with the packages in `requirements.txt` (pyosmium, shapely, matplotlib, freetype-py, Pillow, numpy).
+- **Node.js**, with MapLibre GL and Playwright (`basemap/package.json`), to render the basemap.
+- **Chromium**, which MapLibre runs in, headless and without a GPU. It isn't in the usual container images: `npx playwright install --with-deps chromium` downloads Playwright's own build (about 700 MB) and the system libraries it needs, which takes root.
+- **Disk:** about 11 GB for the US extract, or about 100 GB if you use a planet file.
+- **Internet access** to download the OSM data and fonts, and to fetch the basemap tiles from OpenFreeMap. The rendered basemap is cached in `data/`, so later runs don't fetch it again.
+
+### Fonts
+
+[Overpass](https://github.com/RedHatOfficial/Overpass) Bold is used for the shield numbers, and [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) for the labels and panel text. Both are under the SIL Open Font License 1.1. They aren't included in this repository; to download them into `fonts/`:
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-(cd basemap && npm install && npx playwright install --with-deps chromium)
-
-# Fonts (SIL Open Font License), into fonts/: Overpass Bold for shield numerals, Noto Sans for labels and panel text
 curl -L -o fonts/Overpass-Bold.ttf \
   https://raw.githubusercontent.com/RedHatOfficial/Overpass/HEAD/fonts/ttf/Overpass-Bold.ttf
 for w in Regular Medium Bold; do curl -L -o fonts/NotoSans-$w.ttf \
   https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSans/hinted/ttf/NotoSans-$w.ttf; done
+```
+
+## Running it
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+(cd basemap && npm install && npx playwright install --with-deps chromium)
 
 # OSM data: Geofabrik's US extract (about 11 GB) works, and so does a full planet file.
 mkdir -p osm && curl -L -o osm/us-latest.osm.pbf https://download.geofabrik.de/north-america/us-latest.osm.pbf
