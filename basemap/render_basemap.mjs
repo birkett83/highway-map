@@ -12,7 +12,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [west, north, W, H, outdir, zoomArg, prArg, ...extra] = process.argv.slice(2);
-const MOTORWAYS = extra.includes('motorways');   // faint Interstates/freeways for context
+// faint Interstates/freeways for context: "motorways" or "motorways=<width>,<colour>"
+const MOTORWAY_ARG = extra.find(a => a === 'motorways' || a.startsWith('motorways='));
+const MOTORWAYS = Boolean(MOTORWAY_ARG);
+const [MOTORWAY_W, MOTORWAY_COLOR] = MOTORWAY_ARG?.includes('=')
+  ? MOTORWAY_ARG.split('=')[1].split(',').map((v, i) => i === 0 ? +v : v) : [1.4, '#b4b4b4'];
 const MINIMAL = extra.includes('minimal');       // infographic: land, water, borders, state names only
 const LABEL_SCALE = +(extra.find(a => a.startsWith('labelscale='))?.split('=')[1] ?? 1);
 const LABEL_JSON = extra.includes('labeljson');
@@ -185,7 +189,7 @@ if (MOTORWAYS) {
   // one faint grey line for all motorways at every zoom (Positron's own fades out at low zoom)
   const sub = style.layers.find(l => l.id === 'highway_motorway_subtle');
   delete sub.maxzoom;
-  sub.paint = { 'line-color': '#b4b4b4', 'line-width': 1.4 };
+  sub.paint = { 'line-color': MOTORWAY_COLOR, 'line-width': MOTORWAY_W };
 }
 const MINIMAL_BASE = ['background', 'water', 'boundary_2', 'boundary_3', 'boundary_disputed'];
 if (!LABEL_JSON) await renderPass('base', l => (MINIMAL ? MINIMAL_BASE.includes(l.id) : !BASE_DROP.test(l.id))

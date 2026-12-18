@@ -17,7 +17,9 @@ The two grids run in opposite directions:
 | File | What it is |
 |---|---|
 | `us_highways_1440p.png` | US routes, 2560 × 1440 |
-| `us_highways_1440p_interstates.png` | Same, with Interstates as faint grey lines for context |
+| `us_highways_1440p_interstates.png` | Same, with Interstates as faint gray lines for context |
+| `us_highways_1440p_all_routes.png` | With every other US route as faint lines |
+| `us_highways_1440p_all_routes_interstates.png` | With every other US route and the Interstates |
 | `us_highways_infographic.png` | Simplified 1600 × 900 version with ten key routes |
 | `interstates_1440p.png` | Interstates, 2560 × 1440 |
 | `interstates_infographic.png` | Simplified Interstate version |
@@ -70,13 +72,13 @@ Useful `render_map.py` options:
 | `--ui X` | Size of shields, lines and text (default 1.3) |
 | `--label-scale X` | Size of city and state labels (default 1.25) |
 | `--labels maplibre` | Use MapLibre's own (softer) label rendering instead of FreeType |
-| `--interstates` | Show Interstates as faint grey lines from the basemap |
+| `--interstates` | Show Interstates as faint gray lines from the basemap |
 | `--other-routes` | Draw every other route of the network as faint lines, without shields |
 | `--style infographic` | The simplified version |
 
 On Linux inside VS Code, headless Chromium needs `WAYLAND_DISPLAY` and `DISPLAY` unset to get WebGL. The scripts do this themselves.
 
-## Licence and attribution
+## License and attribution
 
 - **Code and documentation:** CC0 1.0. They're dedicated to the public domain; see `LICENSE`.
 - **Map data:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [ODbL](https://opendatacommons.org/licenses/odbl/). The images are produced works under the ODbL, so if you reuse them, keep the OpenStreetMap credit.

@@ -40,7 +40,9 @@ NS_COLOR = "#1f4e9c"     # north-south: deep blue
 EW_SECOND = "#d98a80"
 NS_SECOND = "#86a3d1"
 OTHER_W, OTHER_ALPHA = 1.2, 0.75             # all other US routes (--other-routes)
-INTERSTATE_COLOR = "#b4b4b4"                # must match basemap/render_basemap.mjs
+INTERSTATE_COLOR = "#b4b4b4"                # basemap motorway line: colour, width (CSS px)
+INTERSTATE_W = 1.4
+INTERSTATE_BOLD = ("#a6a6a6", 2.2)          # with --other-routes, so they show through the pale mesh
 LINE_W = {True: 3.0, False: 2.0}           # primary / secondary route line width
 CASING = 2.0                                # white outline added around route lines
 SHIELD_H = 32                               # primary shield height (square sign, like the real 24"x24")
@@ -55,11 +57,15 @@ NET_STYLE = {
     "US": dict(title="US Numbered Highways", subtitle="The original grid as signed today",
                legend_ns=(101, 71, 41, 11, 1), legend_ew=(10, 40, 70, 90),
                info_subtitle="Key routes of the original grid", info_routes=[20, 40, 60, 90, 1, 11, 41, 61, 81, 101],
-               info_ns=(101, 81, 41, 11, 1), info_ew=(20, 40, 60, 90), others="Other US routes"),
+               info_ns=(101, 81, 41, 11, 1), info_ew=(20, 40, 60, 90), others="Other US routes",
+               note="Only key routes are highlighted. Other numbers usually fit between their neighbors, "
+                    "e.g. US\u00a036 runs between US\u00a030 and US\u00a040."),
     "I": dict(title="Interstate Highways", subtitle="The grid of 0s and 5s",
               legend_ns=(5, 25, 55, 75, 95), legend_ew=(90, 70, 40, 10),
               info_subtitle="Key routes of the grid", info_routes=[10, 40, 70, 90, 5, 25, 35, 55, 75, 95],
-              info_ns=(5, 25, 55, 75, 95), info_ew=(90, 70, 40, 10), others="Other Interstates"),
+              info_ns=(5, 25, 55, 75, 95), info_ew=(90, 70, 40, 10), others="Other Interstates",
+              note="Only key routes are highlighted. Other numbers usually fit between their neighbors, "
+                   "e.g. I\u201164 runs between I\u201140 and I\u201170."),
 }
 NET, PRIMARY, SECONDARY = "US", [], []      # set by main()
 TITLE_SCALE_INFO = 0.8                      # infographic: title panel relative to map symbols
@@ -230,13 +236,15 @@ def basemap(out_w, out_h, scale, ui, interstates=False, label_scale=1.0, minimal
     pr = round(LABEL_PR * ui * out_w / 3840, 2)   # 1600 CSS px * 0.01 steps keeps chunk sizes integral
     world_out = WORLD * scale
     zoom = math.log2(world_out / (512 * pr))
-    folder = DATA / (f"positron_{out_w}x{out_h}_{pr:g}_f{W}" + ("_motorways" if interstates else "")
+    mw = f"motorways={INTERSTATE_BOLD[1]},{INTERSTATE_BOLD[0]}" if interstates == "bold" else "motorways"
+    folder = DATA / (f"positron_{out_w}x{out_h}_{pr:g}_f{W}"
+                     + (("_motorways_bold" if interstates == "bold" else "_motorways") if interstates else "")
                      + (f"_labels{label_scale:g}" if label_scale != 1 else "") + ("_minimal" if minimal else ""))
     if not list(folder.glob("labels_*.png")):
         env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
         subprocess.run(["node", str(HERE / "basemap" / "render_basemap.mjs"), str(WEST), str(NORTH),
                         str(out_w), str(out_h), str(folder), f"{zoom:.5f}", f"{pr:g}"]
-                       + (["motorways"] if interstates else []) + (["minimal"] if minimal else [])
+                       + ([mw] if interstates else []) + (["minimal"] if minimal else [])
                        + [f"labelscale={label_scale:g}"],
                        check=True, env=env)
     if labels == "freetype" and not minimal:
@@ -469,7 +477,8 @@ def draw_header(c, interstates=False, subtitle=None, others=False):
     if others:
         keys.append((EW_SECOND, NS_SECOND, st["others"]))
     if interstates:
-        keys.append((INTERSTATE_COLOR, None, "Interstates, for context"))
+        keys.append((INTERSTATE_BOLD[0] if interstates == "bold" else INTERSTATE_COLOR, None,
+                     "Interstates, for context"))
     swatch, gap, between = d(40), d(12), d(34)
     key_w = sum(swatch + gap + c.text_w(k[2], 17) for k in keys) + between * (len(keys) - 1)
     width = max(c.text_w(st["title"], 36, "bold"), c.text_w(sub, 18), key_w) + 2 * d(30)
@@ -483,8 +492,8 @@ def draw_header(c, interstates=False, subtitle=None, others=False):
         if col2:                                  # "other routes": both pale colours, thin
             c.line([x, x + swatch / 2 - d(4)], [y, y], col, OTHER_W * 1.3, alpha=OTHER_ALPHA)
             c.line([x + swatch / 2 + d(4), x + swatch], [y, y], col2, OTHER_W * 1.3, alpha=OTHER_ALPHA)
-        elif col == INTERSTATE_COLOR:             # matches the basemap's motorway line
-            c.line([x, x + swatch], [y, y], col, 1.6)
+        elif label == "Interstates, for context":   # matches the basemap's motorway line
+            c.line([x, x + swatch], [y, y], col, 1.6 * (INTERSTATE_BOLD[1] / INTERSTATE_W if interstates == "bold" else 1))
         else:
             c.line([x, x + swatch], [y, y], col, LINE_W[True] * 1.3)
         c.text(x + swatch + gap, y, label, 17)
@@ -496,17 +505,42 @@ CREDITS = ["Route data © OpenStreetMap contributors (ODbL)",
            "Basemap: Positron style via OpenFreeMap · © OpenMapTiles"]
 
 
-def draw_legend(c, x1, y1, ns, ew, credit_size=11):
-    """Bottom-right panel (over the Atlantic): the grid diagram, with the credits along its foot."""
+def wrap(c, text, size, width):
+    """Split text into lines no wider than width (map px) at this size."""
+    lines, cur = [], ""
+    for word in text.split(" "):             # not split(): that would break at no-break spaces too
+        trial = f"{cur} {word}".strip()
+        if cur and c.text_w(trial, size) > width:
+            lines.append(cur); cur = word
+        else:
+            cur = trial
+    return lines + [cur]
+
+
+def no_widow(text):
+    """Tie the last two words together, so a wrapped note never ends with one word on its own line."""
+    head, _, last = text.rpartition(" ")
+    return f"{head}\u00a0{last}" if head else text
+
+
+def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11):
+    """Bottom-right panel (over the Atlantic): the grid diagram, a short note under it, and the
+    credits along its foot."""
     d = c.d
-    foot = d(58) * credit_size / 11            # room for the two credit lines
-    x0, y0 = x1 - d(590), y1 - d(400) - foot
+    k = credit_size / 11                       # text scale relative to the panel (bigger on the infographic)
+    foot = d(58) * k                           # room for the two credit lines
+    note_size = 14 * k
+    note_lines = wrap(c, no_widow(note), note_size, d(590 - 48)) if note else []
+    note_h = d(10 + 21 * len(note_lines)) * k if note_lines else 0
+    x0, y0 = x1 - d(590), y1 - d(400) - note_h - foot
     c.panel(x0, y0, x1, y1)
     c.line([x0 + d(24), x1 - d(24)], [y1 - foot, y1 - foot], "#dddddd", 1, solid_capstyle="butt")
     for i, t in enumerate(CREDITS):
-        c.text(x0 + d(24), y1 - foot + d(20 + 20 * i) * credit_size / 11, t, credit_size, color="#666666")
+        c.text(x0 + d(24), y1 - foot + d(20 + 20 * i) * k, t, credit_size, color="#666666")
+    for i, t in enumerate(note_lines):
+        c.text(x0 + d(24), y1 - foot - note_h + d(4 + 21 * i) * k, t, note_size, color="#333333", va="top")
     box = (x0, y0, x1, y1)
-    y1 -= foot
+    y1 -= foot + note_h
     c.text(x0 + d(24), y0 + d(36), "Reading the grid", 22, fontweight="bold")
 
     sx0, sx1 = x0 + d(74), x1 - d(78)
@@ -548,6 +582,8 @@ def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", o
     out_h = round(H * scale)
     k = ui * out_w / 3840
     print(f"output {out_w}x{out_h}px (scale {scale:.3f}, ui {k:.2f})")
+    if interstates and other_routes:
+        interstates = "bold"                 # thicker, so they show through the pale route mesh
     base, labels = basemap(out_w, out_h, scale, ui, interstates, label_scale, minimal=info, labels=labels)
 
     c = Canvas(out_w, out_h, scale, k)
@@ -600,12 +636,13 @@ def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", o
         c.k = k * TITLE_SCALE_INFO
         placed = [draw_header(c, interstates, st["info_subtitle"])]
         c.k = k * LEGEND_SCALE_INFO
-        placed.append(draw_legend(c, W - c.d(10), H - c.d(10), st["info_ns"], st["info_ew"],
+        placed.append(draw_legend(c, W - c.d(10), H - c.d(10), st["info_ns"], st["info_ew"], st["note"],
                                   credit_size=11 * TITLE_SCALE_INFO / LEGEND_SCALE_INFO))
         c.k = k
     else:
         placed = [draw_header(c, interstates, others=other_routes),
-                  draw_legend(c, W - c.d(10), H - c.d(10), st["legend_ns"], st["legend_ew"])]
+                  draw_legend(c, W - c.d(10), H - c.d(10), st["legend_ns"], st["legend_ew"],
+                              st["note"] + (" The rest are drawn as faint lines." if other_routes else ""))]
     c.k = k
 
     def collides(box, pad):
