@@ -1,9 +1,13 @@
-# US Numbered Highways and Interstates: GeoGuessr training maps
+# GeoGuessr training maps for US Numbered Highways and Interstates
 
-Maps of the two US highway grids. Each one is drawn over a muted basemap, with route shields placed along each line.
+The US has two rectangular highway grids, because of course it does. What could be more American than highways and [rectangular grids](https://en.wikipedia.org/wiki/Public_Land_Survey_System)? They liked rectangular grids and highways so much they put [grids](https://en.wikipedia.org/wiki/Interstate_Highway_System) in their [grids](https://en.wikipedia.org/wiki/United_States_Numbered_Highway_System). In one of those rare instances where American engineering aptitude overcame politics (presumably, there's always politics) the numbering of these highways is remarkably consistent. Unfortunately the two overlapping grids do it in opposite directions, proving once again that xkcd can never be ignored.
 
-- **US Numbered Highways:** every route ending in 0 (east–west) and in 1 (north–south) as signed today, with US 85, US 89 and US 95 filling the wide gaps in the West (where US 91 is short), plus a few lighter gap-filling routes.
-- **Interstates:** every route ending in 0 (east–west) and in 5 (north–south), plus a few long gap-fillers.
+[![xkcd 927: Standards](https://imgs.xkcd.com/comics/standards.png "Fortunately, the charging one has been solved now that we've all standardized on mini-USB. Or is it micro-USB? Shit.")](https://xkcd.com/927/)
+
+This presents an opportunity for players of the popular online game [GeoGuessr](https://www.geoguessr.com): spot a route shield, and the number tells you roughly where in the country you are. These maps are for learning the grids.
+
+- **[US Numbered Highways](https://en.wikipedia.org/wiki/United_States_Numbered_Highway_System):** every route ending in 0 (east–west) and in 1 (north–south) as signed today, with US 85, US 89 and US 95 filling the wide gaps in the West (where US 91 is short), plus a few lighter gap-filling routes.
+- **[Interstates](https://en.wikipedia.org/wiki/Interstate_Highway_System):** every route ending in 0 (east–west) and in 5 (north–south), plus a few long gap-fillers.
 
 The two grids run in opposite directions:
 
