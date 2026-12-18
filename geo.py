@@ -103,7 +103,10 @@ def load_route(ref, net="US"):
             lines.append(LineString(np.column_stack([x, y])))
     if not lines:
         return None
-    return linemerge(unary_union(lines)).simplify(1.5)
+    merged = unary_union(lines)
+    if merged.geom_type == "MultiLineString":     # linemerge rejects a single LineString
+        merged = linemerge(merged)
+    return merged.simplify(1.5)
 
 
 def parts(geom):
