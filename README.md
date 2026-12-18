@@ -29,7 +29,7 @@ This project was generated with [Claude Code](https://claude.com/claude-code), d
 1. **Route data:** the routes come from OpenStreetMap route relations (`network=US:US` and `network=US:I`), read from a local OSM extract. `extract_routes.py` gathers each route's roads, including its per-state child relations and directional splits such as US 31E/31W. It skips business, alternate and truck routes.
 2. **Gap repair:** OSM's route tagging has a few breaks, for example through Yellowstone and at Memphis. `bridge_gaps.py` finds each break and joins the ends along the shortest path on the real road network. Real gaps are left alone (`geo.REAL_GAPS`): US 2's break through Canada, Interstates still being built in pieces such as I-69, and numbers used twice such as the two I-76s.
 3. **Checks:** `check_routes.py` prints each route's two ends and any remaining breaks, to compare with the known termini.
-4. **Basemap:** the [Positron](https://github.com/openmaptiles/positron-gl-style) style with [OpenFreeMap](https://openfreemap.org) vector tiles, rendered locally with MapLibre GL in headless Chromium (`basemap/render_basemap.mjs`). Base layers and labels are rendered separately, so the routes sit between them and the shields can avoid the labels.
+4. **Basemap:** the [Positron](https://github.com/openmaptiles/positron-gl-style) style with [OpenFreeMap](https://openfreemap.org) vector tiles, rendered locally with MapLibre GL in headless Chromium (`basemap/render_basemap.mjs`). MapLibre decides which city and country labels fit and where. `render_map.py` then draws the text itself with FreeType hinting (via Pillow), which is crisper than MapLibre's own text at this size. Labels sit above the routes, and the shields avoid them.
 5. **Map:** `render_map.py` draws the routes and shields and adds the legend. It places each shield where it avoids labels, crossings and other shields. The shield outlines come from the Wikimedia Commons sign drawings (`File:US_20.svg`, `File:I-90.svg`). They're grid-fitted to the pixel size they're drawn at, so they stay crisp.
 
 ## Running it
@@ -40,9 +40,11 @@ You need [osmium-tool](https://osmcode.org/osmium-tool/) (`apt install osmium-to
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 (cd basemap && npm install && npx playwright install --with-deps chromium)
 
-# Shield numerals use Overpass Bold (SIL Open Font License); put the font in fonts/:
+# Fonts (SIL Open Font License), into fonts/: Overpass Bold for shield numerals, Noto Sans for map labels
 curl -L -o fonts/Overpass-Bold.ttf \
   https://raw.githubusercontent.com/RedHatOfficial/Overpass/HEAD/fonts/ttf/Overpass-Bold.ttf
+for w in Regular Bold; do curl -L -o fonts/NotoSans-$w.ttf \
+  https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSans/hinted/ttf/NotoSans-$w.ttf; done
 
 # OSM data: Geofabrik's US extract (about 11 GB) works, and so does a full planet file.
 mkdir -p osm && curl -L -o osm/us-latest.osm.pbf https://download.geofabrik.de/north-america/us-latest.osm.pbf
@@ -67,6 +69,7 @@ Useful `render_map.py` options:
 | `--width N` | Output width in pixels (default 3840). The height follows from a 16:9 frame, and every size scales with it. |
 | `--ui X` | Size of shields, lines and text (default 1.3) |
 | `--label-scale X` | Size of city and state labels (default 1.2) |
+| `--labels maplibre` | Use MapLibre's own (softer) label rendering instead of FreeType |
 | `--interstates` | Show Interstates as faint grey lines from the basemap |
 | `--other-routes` | Draw every other route of the network as faint lines, without shields |
 | `--style infographic` | The simplified version |
@@ -79,4 +82,4 @@ On Linux inside VS Code, headless Chromium needs `WAYLAND_DISPLAY` and `DISPLAY`
 - **Map data:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [ODbL](https://opendatacommons.org/licenses/odbl/). The images are produced works under the ODbL, so if you reuse them, keep the OpenStreetMap credit.
 - **Basemap:** the Positron style via OpenFreeMap, © [OpenMapTiles](https://openmaptiles.org). Keep this credit too. Both credits are printed on the maps.
 - **Shield outlines:** adapted from the US route and Interstate sign drawings on Wikimedia Commons, which are in the public domain. The Interstate shield is a registered trademark of AASHTO; it appears here only to identify the routes.
-- **Font:** Overpass, © The Overpass Project Authors, under the SIL Open Font License 1.1. It isn't included in this repository.
+- **Fonts:** Overpass, © The Overpass Project Authors, and Noto Sans, © The Noto Project Authors, both under the SIL Open Font License 1.1. They aren't included in this repository.

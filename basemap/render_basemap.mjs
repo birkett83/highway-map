@@ -1,6 +1,8 @@
 // Render OpenFreeMap "Positron" to two PNGs matching render_map.py's Web Mercator canvas:
 //   base.png   - land/water/boundaries, no labels, no roads
 //   labels.png - place labels only, transparent background
+//   labels.json - with the "labeljson" option, instead of both PNGs: the labels MapLibre placed
+//                 (after collision checks), for render_map.py to draw itself with FreeType hinting
 // Usage: node render_basemap.mjs <west> <north> <W> <H> <outdir> <zoom> <pixelRatio>
 //   zoom may be fractional; world width in output px = 512 * 2^zoom * pixelRatio.
 import { chromium } from 'playwright';
@@ -13,6 +15,28 @@ const [west, north, W, H, outdir, zoomArg, prArg, ...extra] = process.argv.slice
 const MOTORWAYS = extra.includes('motorways');   // faint Interstates/freeways for context
 const MINIMAL = extra.includes('minimal');       // infographic: land, water, borders, state names only
 const LABEL_SCALE = +(extra.find(a => a.startsWith('labelscale='))?.split('=')[1] ?? 1);
+const LABEL_JSON = extra.includes('labeljson');
+
+// Value of a zoom-dependent size expression ("interpolate" linear/exponential, "step") at zoom z.
+function atZoom(v, z) {
+  if (typeof v === 'number') return v;
+  if (v[0] === 'step') {
+    let out = v[2];
+    for (let i = 3; i < v.length; i += 2) if (z >= v[i]) out = v[i + 1];
+    return out;
+  }
+  const base = v[1][0] === 'exponential' ? v[1][1] : 1;
+  const stops = v.slice(3);
+  if (z <= stops[0]) return stops[1];
+  for (let i = 2; i < stops.length; i += 2) {
+    if (z <= stops[i]) {
+      const [z0, a, z1, b] = [stops[i - 2], stops[i - 1], stops[i], stops[i + 1]];
+      const t = base === 1 ? (z - z0) / (z1 - z0) : (base ** (z - z0) - 1) / (base ** (z1 - z0) - 1);
+      return a + (b - a) * t;
+    }
+  }
+  return stops[stops.length - 1];
+}
 
 // Multiply a text-size value; zoom interpolations must stay top-level, so scale their stops.
 function scaleSize(v, k) {
@@ -67,7 +91,17 @@ async function renderPass(name, keep) {
   for (const l of s.layers) {
     const visible = keep(l);
     l.layout = { ...(l.layout || {}), visibility: visible ? 'visible' : 'none' };
-    if (name === 'labels' && l.type === 'symbol') {
+    if (name === 'labels' && LABEL_JSON && l.type === 'symbol') {
+      // Simple layout rules that the Python side can reproduce: one line, fixed size, no letter
+      // spacing, regular or bold only. MapLibre still decides which labels fit and where.
+      const lay = l.layout;
+      lay['text-size'] = atZoom(lay['text-size'] ?? 16, ZOOM) * LABEL_SCALE;
+      lay['text-max-width'] = 100;
+      lay['text-letter-spacing'] = 0;
+      lay['text-font'] = [(lay['text-font'] || ['Noto Sans Regular'])[0].replace('Italic', 'Regular')];
+      lay['text-field'] = ['coalesce', ['get', 'name_en'], ['get', 'name']];
+      if (lay['icon-image']) lay['icon-image'] = atZoom(lay['icon-image'], ZOOM) || '';
+    } else if (name === 'labels' && l.type === 'symbol') {
       // bigger, crisper text for a large poster-style image
       l.paint = { ...(l.paint || {}), 'text-halo-width': 1.6 };
       if (LABEL_SCALE !== 1 && l.layout?.['text-size'] !== undefined) {
@@ -92,6 +126,26 @@ async function renderPass(name, keep) {
       const mx = x0 + cx + CHUNK / 2, my = y0 + cy + CHUNK / 2;
       const lon = mx / world * 360 - 180;
       const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * my / world))) * 180 / Math.PI;
+      if (name === 'labels' && LABEL_JSON) {
+        const found = await page.evaluate(({ lon, lat, ids }) => new Promise(res => {
+          window.map.jumpTo({ center: [lon, lat] });
+          window.map.once('idle', () => res(window.map.queryRenderedFeatures({ layers: ids }).map(f => ({
+            layer: f.layer.id, text: f.properties.name_en || f.properties.name,
+            lonlat: f.geometry.type === 'Point' ? f.geometry.coordinates : null }))));
+          window.map.triggerRepaint();
+        }), { lon, lat, ids: LABELS.filter(id => s.layers.some(l => l.id === id)) });
+        for (const f of found) {
+          if (!f.lonlat || !f.text) continue;
+          const [flon, flat] = f.lonlat;
+          const fs_ = Math.sin(flat * Math.PI / 180);
+          const x = (flon + 180) / 360 * world - x0;
+          const y = (0.5 - Math.log((1 + fs_) / (1 - fs_)) / (4 * Math.PI)) * world - y0;
+          const key = `${f.layer}|${f.text}|${Math.round(x / 4)}|${Math.round(y / 4)}`;
+          if (!collected.has(key)) collected.set(key, { layer: f.layer, text: f.text, x, y });
+        }
+        process.stdout.write('.');
+        continue;
+      }
       const data = await page.evaluate(({ lon, lat }) => new Promise(res => {
         window.map.jumpTo({ center: [lon, lat] });
         window.map.once('idle', () => res(window.map.getCanvas().toDataURL('image/png')));
@@ -104,7 +158,22 @@ async function renderPass(name, keep) {
     }
   }
   console.log(` ${name}: ${tiles.length} chunks`);
+  if (name === 'labels' && LABEL_JSON) {
+    // per-layer rules in output px, so the drawing side needs nothing else from the style
+    const layers = {};
+    for (const l of s.layers.filter(l => LABELS.includes(l.id))) {
+      const lay = l.layout;
+      layers[l.id] = { size: lay['text-size'] * PR, font: lay['text-font'][0], anchor: lay['text-anchor'] || 'center',
+        offset: (lay['text-offset'] || [0, 0]).map(v => v * lay['text-size'] * PR),
+        icon: lay['icon-image'] ? 11 * (lay['icon-size'] ?? 1) * PR : 0,
+        uppercase: lay['text-transform'] === 'uppercase', color: l.paint?.['text-color'] ?? '#000' };
+    }
+    const doc = { layers, labels: [...collected.values()] };
+    fs.writeFileSync(path.join(outdir, 'labels.json'), JSON.stringify(doc, null, 1));
+    console.log(`labels.json: ${doc.labels.length} labels`);
+  }
 }
+const collected = new Map();
 
 fs.mkdirSync(outdir, { recursive: true });
 if (MOTORWAYS) {
@@ -114,7 +183,7 @@ if (MOTORWAYS) {
   sub.paint = { 'line-color': '#b4b4b4', 'line-width': 1.4 };
 }
 const MINIMAL_BASE = ['background', 'water', 'boundary_2', 'boundary_3', 'boundary_disputed'];
-await renderPass('base', l => (MINIMAL ? MINIMAL_BASE.includes(l.id) : !BASE_DROP.test(l.id))
+if (!LABEL_JSON) await renderPass('base', l => (MINIMAL ? MINIMAL_BASE.includes(l.id) : !BASE_DROP.test(l.id))
                               || (MOTORWAYS && l.id === 'highway_motorway_subtle'));
 await renderPass('labels', l => MINIMAL ? l.id === 'label_state' : LABELS.includes(l.id));
 await browser.close();

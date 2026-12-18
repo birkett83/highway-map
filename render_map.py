@@ -11,7 +11,7 @@ All symbol sizes below are "design pixels" for a 3840px-wide image; they scale w
 --width so the map looks the same at any size, and with --ui on top of that.
 Route data: data/routes (extract_routes.py), with gap repairs from bridge_gaps.py.
 """
-import argparse, math, os, pathlib, re, subprocess, time
+import argparse, json, math, os, pathlib, re, subprocess, time
 import numpy as np
 from PIL import Image
 import matplotlib
@@ -71,7 +71,57 @@ def is_ew(ref):
 
 
 # ---- basemap -------------------------------------------------------------------
-def basemap(out_w, out_h, scale, ui, interstates=False, label_scale=1.0, minimal=False):
+FONTS = HERE / "fonts"
+LABEL_FONTS = {"Noto Sans Regular": FONTS / "NotoSans-Regular.ttf", "Noto Sans Bold": FONTS / "NotoSans-Bold.ttf"}
+# Our own label colours (text, halo): darker than Positron's for contrast at small sizes.
+LABEL_COLORS = {"water_name_point_label": "#3f5487", "label_state": "#555555"}
+LABEL_TEXT = "#1a1a1a"
+LABEL_BASELINE = 0.28        # bottom-anchored labels: baseline this many em above the anchor
+
+
+def freetype_labels(folder, out_w, out_h, pr):
+    """Draw the labels MapLibre placed (labels.json) with FreeType hinting via Pillow: whole-pixel
+    baselines and centres, a white halo, and pixel-snapped dots for cities. Returns an RGBA image."""
+    from PIL import ImageDraw, ImageFont
+    doc = json.loads((folder / "labels.json").read_text())
+    halo = Image.new("L", (out_w, out_h))                     # halo coverage
+    ink = Image.new("L", (out_w, out_h))                      # text/dot coverage
+    color = Image.new("RGB", (out_w, out_h), LABEL_TEXT)
+    hd, idr, cd = ImageDraw.Draw(halo), ImageDraw.Draw(ink), ImageDraw.Draw(color)
+    stroke = max(1, round(1.4 * pr))
+    fonts = {}
+    for lab in doc["labels"]:
+        rule = doc["layers"][lab["layer"]]
+        key = (rule["font"], round(rule["size"]))
+        if key not in fonts:
+            fonts[key] = ImageFont.truetype(str(LABEL_FONTS[rule["font"]]), key[1])
+        font = fonts[key]
+        text = lab["text"].upper() if rule["uppercase"] else lab["text"]
+        col = LABEL_COLORS.get(lab["layer"], LABEL_TEXT)
+        x, y = lab["x"], lab["y"]
+        if rule["icon"]:                                       # city dot, centred on a pixel
+            r = max(1, round(rule["icon"] / 2 - 1))
+            cx, cy = round(x - 0.5), round(y - 0.5)
+            hd.ellipse((cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1), fill=255)
+            idr.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+            cd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=col)
+        if rule["anchor"] == "bottom":
+            pos, anchor = (round(x), round(y + rule["offset"][1] - LABEL_BASELINE * rule["size"])), "ms"
+        else:
+            pos, anchor = (round(x), round(y)), "mm"
+        hd.text(pos, text, font=font, anchor=anchor, fill=255, stroke_width=stroke, stroke_fill=255)
+        idr.text(pos, text, font=font, anchor=anchor, fill=255)
+        cd.text(pos, text, font=font, anchor=anchor, fill=col)
+    # composite: white halo, then coloured text on top
+    h = np.asarray(halo, dtype=np.float32) / 255 * 0.9
+    a = np.asarray(ink, dtype=np.float32) / 255
+    rgb = np.asarray(color, dtype=np.float32)
+    alpha = a + h * (1 - a)
+    out_rgb = (rgb * a[..., None] + 255 * (h * (1 - a))[..., None]) / np.maximum(alpha, 1e-6)[..., None]
+    return Image.fromarray(np.dstack([out_rgb, alpha * 255]).round().astype(np.uint8), "RGBA")
+
+
+def basemap(out_w, out_h, scale, ui, interstates=False, label_scale=1.0, minimal=False, labels="freetype"):
     """Render (or reuse) Positron chunks for this output size; return (base, labels) RGBA."""
     pr = round(LABEL_PR * ui * out_w / 3840, 2)   # 1600 CSS px * 0.01 steps keeps chunk sizes integral
     world_out = WORLD * scale
@@ -85,8 +135,17 @@ def basemap(out_w, out_h, scale, ui, interstates=False, label_scale=1.0, minimal
                        + (["motorways"] if interstates else []) + (["minimal"] if minimal else [])
                        + [f"labelscale={label_scale:g}"],
                        check=True, env=env)
+    if labels == "freetype" and not minimal:
+        if not (folder / "labels.json").exists():
+            env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
+            subprocess.run(["node", str(HERE / "basemap" / "render_basemap.mjs"), str(WEST), str(NORTH),
+                            str(out_w), str(out_h), str(folder), f"{zoom:.5f}", f"{pr:g}", "labeljson",
+                            f"labelscale={label_scale:g}"], check=True, env=env)
     imgs = []
     for layer in ("base", "labels"):
+        if layer == "labels" and labels == "freetype" and not minimal:
+            imgs.append(freetype_labels(folder, out_w, out_h, pr))
+            continue
         img = Image.new("RGBA", (out_w, out_h))
         for f in folder.glob(f"{layer}_*.png"):
             cx, cy = map(int, re.findall(r"_(\d+)_(\d+)\.png$", f.name)[0])
@@ -337,7 +396,8 @@ def draw_legend(c, x1, y1, ns, ew):
 
 
 # ---- main ----------------------------------------------------------------------------
-def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", other_routes=False, net="US"):
+def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", other_routes=False, net="US",
+         labels="freetype"):
     global NET, PRIMARY, SECONDARY
     NET, PRIMARY, SECONDARY = net, geo.NETWORKS[net]["primary"], geo.NETWORKS[net]["secondary"]
     st = NET_STYLE[net]
@@ -347,7 +407,7 @@ def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", o
     out_h = round(H * scale)
     k = ui * out_w / 3840
     print(f"output {out_w}x{out_h}px (scale {scale:.3f}, ui {k:.2f})")
-    base, labels = basemap(out_w, out_h, scale, ui, interstates, label_scale, minimal=info)
+    base, labels = basemap(out_w, out_h, scale, ui, interstates, label_scale, minimal=info, labels=labels)
 
     c = Canvas(out_w, out_h, scale, k)
     ax = c.ax
@@ -534,8 +594,10 @@ if __name__ == "__main__":
     ap.add_argument("--ui", type=float, help="default 1.3 (detailed) / 2.2 (infographic)")
     ap.add_argument("--label-scale", type=float, default=1.2, help="multiply basemap (city/state) label sizes")
     ap.add_argument("--other-routes", action="store_true", help="draw every other route of the network as faint lines")
+    ap.add_argument("--labels", choices=["freetype", "maplibre"], default="freetype",
+                    help="draw basemap labels with FreeType hinting (crisper) or keep MapLibre's own")
     ap.add_argument("--interstates", action="store_true", help="show Interstates/freeways as faint grey lines")
     a = ap.parse_args()
     info = a.style == "infographic"
     main(a.output, a.width or (1600 if info else 3840), a.ui or (2.2 if info else 1.3),
-         a.interstates, a.label_scale, a.style, a.other_routes, a.network)
+         a.interstates, a.label_scale, a.style, a.other_routes, a.network, a.labels)
