@@ -33,8 +33,11 @@ REAL_GAPS = {
 
 # ---- projection: Web Mercator "map px" (256px tiles at zoom 8), lower 48 ----------------
 PX_Z = 8
-WEST, EAST, SOUTH, NORTH = -125.5, -66.0, 23.8, 50.0
 WORLD = 256 * 2 ** PX_Z
+# The lower 48 (west/east edges, top edge at the border); the frame adds HEADROOM around it, all of
+# the extra height going to the top, where the title sits over Canada.
+BASE_WEST, BASE_EAST, BASE_NORTH = -125.5, -66.0, 50.0
+HEADROOM = 1.08
 
 
 def lonlat_to_px(lon, lat):
@@ -45,11 +48,15 @@ def lonlat_to_px(lon, lat):
     return x, y
 
 
-X0, Y0 = [float(v) for v in lonlat_to_px(WEST, NORTH)]
-X1, _ = [float(v) for v in lonlat_to_px(EAST, SOUTH)]
-W = int(X1 - X0)
+_bx0, _by0 = [float(v) for v in lonlat_to_px(BASE_WEST, BASE_NORTH)]
+_bx1 = float(lonlat_to_px(BASE_EAST, 0)[0])
+_base_w = _bx1 - _bx0
+_bottom = _by0 + _base_w * 9 / 16                     # bottom edge stays put (Florida Keys)
+W = int(_base_w * HEADROOM)
 H = round(W * 9 / 16)                # exact 16:9, so 3840x2160 / 2560x1440 fit screens exactly
-Y1 = Y0 + H                          # (SOUTH is therefore approximate)
+X0 = _bx0 - (W - _base_w) / 2
+Y0 = _bottom - H
+Y1 = Y0 + H
 KM_PER_PX = 0.6 * 0.78               # rough: ~0.6 km/px at the equator at this zoom, x cos(39 deg)
 
 
@@ -62,6 +69,9 @@ def to_lonlat(x, y):
     lon = (x + X0) / WORLD * 360 - 180
     lat = np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * (y + Y0) / WORLD))))
     return float(lon), float(lat)
+
+
+WEST, NORTH = to_lonlat(0, 0)        # the frame's top-left corner
 
 
 # ---- loading ------------------------------------------------------------------------------

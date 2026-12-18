@@ -86,6 +86,11 @@ const style = await (await fetch('https://tiles.openfreemap.org/styles/positron'
   b3.paint = { 'line-color': 'hsl(0,0%,66%)', 'line-dasharray': [3, 2], 'line-width': 1.1 };
 }
 
+// No "United States" label: the map is about the US, and the name sits in the middle of the grid.
+for (const l of style.layers.filter(l => l.id.startsWith('label_country'))) {
+  l.filter = ['all', l.filter, ['!=', ['coalesce', ['get', 'name_en'], ['get', 'name']], 'United States']];
+}
+
 async function renderPass(name, keep) {
   const s = structuredClone(style);
   for (const l of s.layers) {

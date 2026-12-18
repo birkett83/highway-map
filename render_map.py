@@ -126,7 +126,7 @@ def basemap(out_w, out_h, scale, ui, interstates=False, label_scale=1.0, minimal
     pr = round(LABEL_PR * ui * out_w / 3840, 2)   # 1600 CSS px * 0.01 steps keeps chunk sizes integral
     world_out = WORLD * scale
     zoom = math.log2(world_out / (512 * pr))
-    folder = DATA / (f"positron_{out_w}x{out_h}_{pr:g}" + ("_motorways" if interstates else "")
+    folder = DATA / (f"positron_{out_w}x{out_h}_{pr:g}_f{W}" + ("_motorways" if interstates else "")
                      + (f"_labels{label_scale:g}" if label_scale != 1 else "") + ("_minimal" if minimal else ""))
     if not list(folder.glob("labels_*.png")):
         env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
@@ -328,44 +328,64 @@ class Canvas:
         kw.setdefault("color", "#222222"); kw.setdefault("va", "center"); kw.setdefault("zorder", 16)
         self.ax.text(x, y, s, fontsize=self.pt(size), **kw)
 
+    def text_w(self, s, size, weight="normal"):
+        """Width of c.text(s, size) in map px."""
+        tp = TextPath((0, 0), s, size=self.pt(size), prop=FontProperties(weight=weight))
+        return tp.get_extents().width / self.scale
+
     def line(self, xs, ys, color, width, **kw):
         kw.setdefault("zorder", 16.5); kw.setdefault("solid_capstyle", "round")
         self.ax.plot(xs, ys, color=color, lw=self.pt(width), **kw)
 
 
 # ---- title & legend -------------------------------------------------------------------
-def draw_title(c, x0, y1, interstates=False, subtitle=None, others=False):
-    """Bottom-left panel (over Mexico): title, line key, attribution."""
+def draw_header(c, interstates=False, subtitle=None, others=False):
+    """Top-centre panel (over Canada): title, subtitle, and the line key in one row."""
     d = c.d
-    x1, y0 = x0 + d(510), y1 - d(262 + 32 * (bool(interstates) + bool(others)))
-    c.panel(x0, y0, x1, y1)
-    tx = x0 + d(24)
     st = NET_STYLE[NET]
-    c.text(tx, y0 + d(40), st["title"], 32, fontweight="bold")
-    c.text(tx, y0 + d(72), subtitle or st["subtitle"], 17, color="#444444", va="top")
-    y = y0 + d(130)
-    for col, label in [(EW_COLOR, "Even numbers run east–west"), (NS_COLOR, "Odd numbers run north–south")]:
-        c.line([tx, tx + d(54)], [y, y], col, LINE_W[True] * 1.3)
-        c.text(tx + d(70), y, label, 17)
-        y += d(32)
+    sub = subtitle or st["subtitle"]
+    keys = [(EW_COLOR, None, "Even numbers run east–west"), (NS_COLOR, None, "Odd numbers run north–south")]
     if others:
-        c.line([tx, tx + d(23)], [y, y], EW_SECOND, OTHER_W * 1.3, alpha=OTHER_ALPHA)
-        c.line([tx + d(31), tx + d(54)], [y, y], NS_SECOND, OTHER_W * 1.3, alpha=OTHER_ALPHA)
-        c.text(tx + d(70), y, NET_STYLE[NET]["others"], 17)
-        y += d(32)
-    if interstates:   # matches the basemap's motorway line (#b4b4b4, 1.4 px at MapLibre scale)
-        c.line([tx, tx + d(54)], [y, y], INTERSTATE_COLOR, 1.6)
-        c.text(tx + d(70), y, "Interstates, for context", 17)
-    c.text(tx, y1 - d(40), "Route data © OpenStreetMap contributors (ODbL)", 11, color="#777777")
-    c.text(tx, y1 - d(20), "Basemap: Positron style via OpenFreeMap · © OpenMapTiles", 11, color="#777777")
+        keys.append((EW_SECOND, NS_SECOND, st["others"]))
+    if interstates:
+        keys.append((INTERSTATE_COLOR, None, "Interstates, for context"))
+    swatch, gap, between = d(40), d(12), d(34)
+    key_w = sum(swatch + gap + c.text_w(k[2], 17) for k in keys) + between * (len(keys) - 1)
+    width = max(c.text_w(st["title"], 36, "bold"), c.text_w(sub, 18), key_w) + 2 * d(30)
+    x0, x1 = W / 2 - width / 2, W / 2 + width / 2
+    y0, y1 = d(10), d(10 + 138)
+    c.panel(x0, y0, x1, y1)
+    c.text(W / 2, y0 + d(36), st["title"], 36, fontweight="bold", ha="center")
+    c.text(W / 2, y0 + d(72), sub, 18, color="#444444", ha="center")
+    x, y = W / 2 - key_w / 2, y0 + d(112)
+    for col, col2, label in keys:
+        if col2:                                  # "other routes": both pale colours, thin
+            c.line([x, x + swatch / 2 - d(4)], [y, y], col, OTHER_W * 1.3, alpha=OTHER_ALPHA)
+            c.line([x + swatch / 2 + d(4), x + swatch], [y, y], col2, OTHER_W * 1.3, alpha=OTHER_ALPHA)
+        elif col == INTERSTATE_COLOR:             # matches the basemap's motorway line
+            c.line([x, x + swatch], [y, y], col, 1.6)
+        else:
+            c.line([x, x + swatch], [y, y], col, LINE_W[True] * 1.3)
+        c.text(x + swatch + gap, y, label, 17)
+        x += swatch + gap + c.text_w(label, 17) + between
     return (x0, y0, x1, y1)
 
 
-def draw_legend(c, x1, y1, ns, ew):
-    """Bottom-right panel (over the Atlantic): the grid diagram."""
+CREDITS = ["Route data © OpenStreetMap contributors (ODbL)",
+           "Basemap: Positron style via OpenFreeMap · © OpenMapTiles"]
+
+
+def draw_legend(c, x1, y1, ns, ew, credit_size=11):
+    """Bottom-right panel (over the Atlantic): the grid diagram, with the credits along its foot."""
     d = c.d
-    x0, y0 = x1 - d(590), y1 - d(400)
+    foot = d(58) * credit_size / 11            # room for the two credit lines
+    x0, y0 = x1 - d(590), y1 - d(400) - foot
     c.panel(x0, y0, x1, y1)
+    c.line([x0 + d(24), x1 - d(24)], [y1 - foot, y1 - foot], "#dddddd", 1, solid_capstyle="butt")
+    for i, t in enumerate(CREDITS):
+        c.text(x0 + d(24), y1 - foot + d(20 + 20 * i) * credit_size / 11, t, credit_size, color="#666666")
+    box = (x0, y0, x1, y1)
+    y1 -= foot
     c.text(x0 + d(24), y0 + d(36), "Reading the grid", 22, fontweight="bold")
 
     sx0, sx1 = x0 + d(74), x1 - d(78)
@@ -392,7 +412,7 @@ def draw_legend(c, x1, y1, ns, ew):
     c.ax.add_patch(FancyArrowPatch(*(hz if left else hz[::-1]), **arrow))
     c.text((sx0 + sx1) / 2, sy1 + d(48), "increase " + ("westward" if left else "eastward"), 13,
            ha="center", color="#444444")
-    return (x0, y0, x1, y1)
+    return box
 
 
 # ---- main ----------------------------------------------------------------------------
@@ -457,11 +477,13 @@ def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", o
     # panels first, so shields avoid them
     if info:   # panels are scaled down relative to the map symbols
         c.k = k * TITLE_SCALE_INFO
-        placed = [draw_title(c, c.d(10), H - c.d(10), interstates, st["info_subtitle"])]
+        placed = [draw_header(c, interstates, st["info_subtitle"])]
         c.k = k * LEGEND_SCALE_INFO
-        placed.append(draw_legend(c, W - c.d(10), H - c.d(10), st["info_ns"], st["info_ew"]))
+        placed.append(draw_legend(c, W - c.d(10), H - c.d(10), st["info_ns"], st["info_ew"],
+                                  credit_size=11 * TITLE_SCALE_INFO / LEGEND_SCALE_INFO))
+        c.k = k
     else:
-        placed = [draw_title(c, c.d(10), H - c.d(10), interstates, others=other_routes),
+        placed = [draw_header(c, interstates, others=other_routes),
                   draw_legend(c, W - c.d(10), H - c.d(10), st["legend_ns"], st["legend_ew"])]
     c.k = k
 
