@@ -1,0 +1,541 @@
+"""Render a US Numbered Highway (or Interstate) grid map (PNG) over OpenFreeMap's Positron style.
+
+Usage:
+  .venv/bin/python render_map.py [output.png] [--network US|I] [--width 3840] [--ui 1.3] ...
+
+--width  output image width in pixels (height follows from the map extent)
+--ui     extra multiplier for shields, lines, text and the legend (default 1.3: big enough
+         to read a 4K image shown full-screen on a 1440p monitor)
+
+All symbol sizes below are "design pixels" for a 3840px-wide image; they scale with
+--width so the map looks the same at any size, and with --ui on top of that.
+Route data: data/routes (extract_routes.py), with gap repairs from bridge_gaps.py.
+"""
+import argparse, math, os, pathlib, re, subprocess, time
+import numpy as np
+from PIL import Image
+import matplotlib
+matplotlib.use("Agg")
+matplotlib.rcParams.update({"text.hinting": "native", "text.hinting_factor": 1})
+import matplotlib.pyplot as plt
+from matplotlib.path import Path
+from matplotlib.patches import PathPatch, FancyBboxPatch, FancyArrowPatch
+from shapely.geometry import LineString, MultiLineString
+from shapely.ops import unary_union, linemerge
+
+from matplotlib.font_manager import FontProperties
+from matplotlib.textpath import TextPath
+from matplotlib.transforms import Affine2D
+import geo
+from geo import W, H, WEST, NORTH, WORLD, DATA, load_route, parts
+
+HERE = pathlib.Path(__file__).parent
+# Overpass (SIL OFL), a free typeface modelled on the "Highway Gothic" lettering of US road signs
+SIGN_FONT = FontProperties(fname=str(HERE / "fonts" / "Overpass-Bold.ttf"))
+
+# ---- styling (design px at 3840 wide) -----------------------------------------
+EW_COLOR = "#b3261e"     # east-west: brick red
+NS_COLOR = "#1f4e9c"     # north-south: deep blue
+EW_SECOND = "#d98a80"
+NS_SECOND = "#86a3d1"
+OTHER_W, OTHER_ALPHA = 1.2, 0.75             # all other US routes (--other-routes)
+INTERSTATE_COLOR = "#b4b4b4"                # must match basemap/render_basemap.mjs
+LINE_W = {True: 3.0, False: 2.0}           # primary / secondary route line width
+CASING = 2.0                                # white outline added around route lines
+SHIELD_H = 32                               # primary shield height (square sign, like the real 24"x24")
+SHIELD_W = {1: 32, 2: 32, 3: 40}            # by number of digits (3-digit signs are 30"x24")
+DIGIT_CONDENSE = 0.95                       # horizontal squeeze of shield numerals
+SECONDARY_SHIELD = 0.82                     # secondary shields are this much smaller
+SPACING = 250                               # design px between shields of one route
+AVOID_OTHER_ROUTES = 45                     # keep shields this far (design px) from other routes' lines
+# Per-network text and route choices. Legend route lists run left-to-right / top-to-bottom, and the
+# legend arrows follow their order: US numbers grow westward and southward, Interstates the opposite.
+NET_STYLE = {
+    "US": dict(title="US Numbered Highways", subtitle="The original grid as signed today",
+               legend_ns=(101, 71, 41, 11, 1), legend_ew=(10, 40, 70, 90),
+               info_subtitle="Key routes of the original grid", info_routes=[20, 40, 60, 90, 1, 11, 41, 61, 81, 101],
+               info_ns=(101, 81, 41, 11, 1), info_ew=(20, 40, 60, 90), others="Other US routes"),
+    "I": dict(title="Interstate Highways", subtitle="The grid of 0s and 5s",
+              legend_ns=(5, 25, 55, 75, 95), legend_ew=(90, 70, 40, 10),
+              info_subtitle="Key routes of the grid", info_routes=[10, 40, 70, 90, 5, 25, 35, 55, 75, 95],
+              info_ns=(5, 25, 55, 75, 95), info_ew=(90, 70, 40, 10), others="Other Interstates"),
+}
+NET, PRIMARY, SECONDARY = "US", [], []      # set by main()
+TITLE_SCALE_INFO = 0.8                      # infographic: title panel relative to map symbols
+LEGEND_SCALE_INFO = 0.62                    # infographic: legend panel (kept compact, clear of Florida)
+LABEL_PR = 1.3                              # basemap label size (MapLibre pixel ratio at 3840)
+
+
+def is_ew(ref):
+    return ref % 2 == 0
+
+
+# ---- basemap -------------------------------------------------------------------
+def basemap(out_w, out_h, scale, ui, interstates=False, label_scale=1.0, minimal=False):
+    """Render (or reuse) Positron chunks for this output size; return (base, labels) RGBA."""
+    pr = round(LABEL_PR * ui * out_w / 3840, 2)   # 1600 CSS px * 0.01 steps keeps chunk sizes integral
+    world_out = WORLD * scale
+    zoom = math.log2(world_out / (512 * pr))
+    folder = DATA / (f"positron_{out_w}x{out_h}_{pr:g}" + ("_motorways" if interstates else "")
+                     + (f"_labels{label_scale:g}" if label_scale != 1 else "") + ("_minimal" if minimal else ""))
+    if not list(folder.glob("labels_*.png")):
+        env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
+        subprocess.run(["node", str(HERE / "basemap" / "render_basemap.mjs"), str(WEST), str(NORTH),
+                        str(out_w), str(out_h), str(folder), f"{zoom:.5f}", f"{pr:g}"]
+                       + (["motorways"] if interstates else []) + (["minimal"] if minimal else [])
+                       + [f"labelscale={label_scale:g}"],
+                       check=True, env=env)
+    imgs = []
+    for layer in ("base", "labels"):
+        img = Image.new("RGBA", (out_w, out_h))
+        for f in folder.glob(f"{layer}_*.png"):
+            cx, cy = map(int, re.findall(r"_(\d+)_(\d+)\.png$", f.name)[0])
+            img.paste(Image.open(f).convert("RGBA"), (cx, cy))
+        imgs.append(img)
+    return imgs
+
+
+# ---- routes -----------------------------------------------------------------------
+def smooth(line, tolerance, iterations=2):
+    """Simplify then round off corners (Chaikin), keeping the end points: clean infographic strokes."""
+    pts = np.asarray(line.simplify(tolerance).coords)
+    for _ in range(iterations):
+        if len(pts) < 3:
+            break
+        q = 0.75 * pts[:-1] + 0.25 * pts[1:]
+        r = 0.25 * pts[:-1] + 0.75 * pts[1:]
+        mid = np.empty((2 * len(q), 2)); mid[0::2] = q; mid[1::2] = r
+        pts = np.vstack([pts[:1], mid, pts[-1:]])
+    return LineString(pts)
+
+
+# ---- drawing helpers ------------------------------------------------------------------
+# Sign outlines from Wikimedia Commons (600 x 600 box, y down), converted to absolute curves:
+# US route marker (MUTCD M1-4) from File:US_20.svg; Interstate marker (M1-1) from File:I-90.svg
+# (white shield, red top band, blue body, each with the small offset the file applies).
+I_SHIELD = {
+    "us": ("M 300.00,10.00 C 323.56,30.08 354.12,42.19 387.50,42.19 C 420.88,42.19 451.44,30.08 475.00,10.00 "
+           "L 590.00,125.00 C 568.84,155.08 556.41,191.75 556.41,231.33 C 556.41,259.79 562.84,286.75 574.32,310.84 "
+           "C 584.24,331.66 590.00,355.39 590.00,380.00 C 590.00,468.37 518.37,540.00 430.00,540.00 L 404.89,540.00 "
+           "C 362.54,540.00 324.75,559.50 300.00,590.00 C 275.25,559.50 237.46,540.00 195.11,540.00 L 170.00,540.00 "
+           "C 81.63,540.00 10.00,468.37 10.00,380.00 C 10.00,355.39 15.76,331.66 25.68,310.84 "
+           "C 37.16,286.75 43.59,259.79 43.59,231.33 C 43.59,191.75 31.16,155.08 10.00,125.00 L 125.00,10.00 "
+           "C 148.56,30.08 179.12,42.19 212.50,42.19 C 245.88,42.19 276.44,30.08 300.00,10.00 Z", (1, 1, 0, 0)),
+    "outer": ("M 80.75,0 C 115.43,10.58 152.24,16.28 190.38,16.28 C 228.52,16.28 265.32,10.58 300,0 "
+              "C 334.68,10.58 371.48,16.28 409.62,16.28 C 447.76,16.28 484.57,10.58 519.25,0 "
+              "C 569.81,63.91 600,144.68 600,232.5 C 600,413.92 471.17,565.25 300,600 "
+              "C 128.83,565.25 0,413.92 0,232.5 C 0,144.68 30.19,63.91 80.75,0 Z", (1, 1, 0, 0)),
+    "red": ("M 31.32,125 C 43.58,85.78 62.36,49.44 86.40,17.26 C 119.50,26.39 154.37,31.27 190.38,31.27 "
+            "C 228.44,31.27 265.22,25.82 300,15.65 C 334.78,25.82 371.56,31.27 409.62,31.27 "
+            "C 445.63,31.27 480.50,26.39 513.60,17.26 C 537.64,49.44 556.42,85.78 568.68,125 Z",
+            (1.0125, 1.0271, -3.76, -3.10)),
+    "blue": ("M 15,232.5 C 15,200.52 19.17,169.52 26.99,140 L 573.01,140 C 580.83,169.52 585,200.52 585,232.5 "
+             "C 585,405.61 462.83,550.17 300,584.68 C 137.17,550.17 15,405.61 15,232.5 Z",
+             (1.0071, 1.0103, -2.13, -3.67)),
+}
+
+
+def svg_path(name, fx, fy):
+    """One I_SHIELD outline (absolute M/L/C/Z only), with each SVG coordinate mapped by fx / fy."""
+    d, (sx, sy, tx, ty) = I_SHIELD[name]
+    ops = {"M": (Path.MOVETO, 1), "L": (Path.LINETO, 1), "C": (Path.CURVE4, 3)}
+    verts, codes, tok = [], [], d.replace(",", " ").split()
+    i = 0
+    while i < len(tok):
+        op = tok[i]; i += 1
+        if op == "Z":
+            verts.append(verts[0]); codes.append(Path.CLOSEPOLY)
+            continue
+        code, n = ops[op]
+        for _ in range(n):
+            x, y = float(tok[i]) * sx + tx, float(tok[i + 1]) * sy + ty
+            i += 2
+            verts.append((fx(x), fy(y))); codes.append(code)
+    return Path(verts, codes)
+
+
+def hinted_axis(size_px, knots):
+    """Piecewise-linear map from SVG units (0-600) to output px within a size_px box, moving each
+    knot (svg value, wanted px) onto a whole pixel, so stripes and rims stay >= 1px and land on
+    pixel boundaries instead of being smeared across two half-covered pixels."""
+    src, dst = [0.0], [0.0]
+    for v, want in knots:
+        p = min(max(round(want), dst[-1] + 1), size_px - 1)
+        src.append(v); dst.append(p)
+    src.append(600.0); dst.append(float(size_px))
+    return lambda v: float(np.interp(v, src, dst))
+
+
+class Canvas:
+    """Matplotlib axes in map px, with sizes given in design px (k = output px per design px)."""
+
+    def __init__(self, out_w, out_h, scale, k):
+        self.scale, self.k = scale, k              # scale: output px per map px
+        # dpi 72 => 1 pt == 1 output px, so font sizes / line widths are in output px
+        self.fig = plt.figure(figsize=(out_w / 72, out_h / 72), dpi=72)
+        self.ax = self.fig.add_axes([0, 0, 1, 1])
+        self.ax.set_xlim(0, W); self.ax.set_ylim(H, 0); self.ax.axis("off")
+
+    def d(self, v):   # design px -> map px (for geometry)
+        return v * self.k / self.scale
+
+    def pt(self, v):  # design px -> points (for fonts / line widths)
+        return v * self.k
+
+    def px(self, v):  # map px -> output px
+        return v * self.scale
+
+    def shield_size(self, ref, size=1.0):
+        """Shield width/height in map px, rounded to whole output pixels so edges can sit on the pixel grid."""
+        n = len(str(ref))
+        w = max(1, round(self.pt(SHIELD_W[n] * size)))
+        h = max(1, round(self.pt(SHIELD_H * size)))
+        return w / self.scale, h / self.scale
+
+    def pixel_box(self, cx, cy, w, h):
+        """Whole-pixel size and top-left corner (output px, on pixel boundaries) of a w x h box at (cx, cy)."""
+        wp, hp = round(self.px(w)), round(self.px(h))
+        return wp, hp, round(self.px(cx) - wp / 2), round(self.px(cy) - hp / 2)
+
+    def numerals(self, ref, x0, y0, wp, hp, mid, height, max_w, color, z):
+        """Route number as outlines: whole-pixel height, top/left edges on pixel boundaries, centred
+        horizontally in the box and vertically on output-px row mid."""
+        tp = TextPath((0, 0), str(ref), size=1, prop=SIGN_FONT)
+        bb = tp.get_extents()
+        th = round(height)
+        sy = th / bb.height
+        sx = min(sy * DIGIT_CONDENSE, max_w / bb.width)
+        tf = (Affine2D().translate(-bb.x0, -bb.y1).scale(sx, -sy)
+              .translate(x0 + round((wp - bb.width * sx) / 2), y0 + round(mid - th / 2)).scale(1 / self.scale))
+        self.ax.add_patch(PathPatch(tf.transform_path(tp), facecolor=color, edgecolor="none", zorder=z))
+
+    def shield(self, ref, cx, cy, size=1.0, z=9, dark=None):
+        """US route marker: white shield on a black rounded square (dark grey for secondary routes),
+        with a 1px white outline. The black margin is thicker than on the real sign (10/600 of it,
+        under half a pixel here) so the square still reads at map size; everything is grid-fitted."""
+        if NET == "I":
+            return self.interstate_shield(ref, cx, cy, size, z, dark)
+        ax = self.ax
+        wp, hp, x0, y0 = self.pixel_box(cx, cy, *self.shield_size(ref, size))
+        dark = ref in PRIMARY if dark is None else dark
+        bg = "#111111" if dark else "#555555"
+        m = lambda v: v / self.scale                                   # output px -> map px
+        r = max(1.0, hp * 50 / 600)                                    # corner radius as on the sign
+        for pad, col, zz in ((1, "white", z), (0, bg, z + 0.05)):      # 1px white outline, then the square
+            ax.add_patch(FancyBboxPatch((m(x0 - pad + r), m(y0 - pad + r)), m(wp + 2 * pad - 2 * r),
+                                        m(hp + 2 * pad - 2 * r), boxstyle=f"round,pad={m(r)},rounding_size={m(r)}",
+                                        facecolor=col, edgecolor="none", zorder=zz))
+        rim = max(2, round(0.07 * hp))                                 # black margin, whole px
+        hx = hinted_axis(wp, [(10, rim), (300, wp / 2), (590, wp - rim)])
+        hy = hinted_axis(hp, [(10, rim), (590, hp - rim)])
+        ax.add_patch(PathPatch(svg_path("us", lambda v: m(x0 + hx(v)), lambda v: m(y0 + hy(v))),
+                               facecolor="white", edgecolor="none", zorder=z + 0.1))
+        self.numerals(ref, x0, y0, wp, hp, mid=hy(292), height=0.50 * hp, max_w=0.76 * (wp - 2 * rim),
+                      color="#111111", z=z + 0.2)
+
+    def interstate_shield(self, ref, cx, cy, size=1.0, z=9, dark=None):
+        """Interstate marker (MUTCD M1-1): red band over a blue body inside a white shield, white numerals.
+        The outline is grid-fitted (hinted) for the pixel size it is drawn at."""
+        ax = self.ax
+        w, h = self.shield_size(ref, size)
+        wp, hp = round(self.px(w)), round(self.px(h))              # whole output px
+        x0 = round(self.px(cx) - wp / 2); y0 = round(self.px(cy) - hp / 2)   # box on pixel boundaries
+        rim = max(1, round(15 / 600 * hp))                          # white rim / stripe thickness
+        band = round(125 / 600 * hp)
+        hx = hinted_axis(wp, [(15, rim), (300, wp / 2), (585, wp - rim)])
+        hy = hinted_axis(hp, [(15.65, rim), (125, band), (140, band + rim)])
+        to_x = lambda v: (x0 + hx(v)) / self.scale                  # SVG units -> map px
+        to_y = lambda v: (y0 + hy(v)) / self.scale
+        dark = ref in PRIMARY if dark is None else dark
+        blue, red = ("#003f87", "#af1e2d") if dark else ("#5d83b8", "#cf6f79")
+        edge = "#8a8a8a" if dark else "#a8a8a8"
+        # 1px grey edge: the same outline one pixel bigger all round, behind the white
+        gx = lambda v: (x0 - 1 + v / 600 * (wp + 2)) / self.scale
+        gy = lambda v: (y0 - 1 + v / 600 * (hp + 2)) / self.scale
+        ax.add_patch(PathPatch(svg_path("outer", gx, gy), facecolor=edge, edgecolor="none", zorder=z))
+        ax.add_patch(PathPatch(svg_path("outer", to_x, to_y), facecolor="white", edgecolor="none", zorder=z + 0.05))
+        ax.add_patch(PathPatch(svg_path("red", to_x, to_y), facecolor=red, edgecolor="none", zorder=z + 0.1))
+        ax.add_patch(PathPatch(svg_path("blue", to_x, to_y), facecolor=blue, edgecolor="none", zorder=z + 0.1))
+        body_mid = (band + rim + hp * 0.93) / 2                     # blue body: below stripe, above the point
+        self.numerals(ref, x0, y0, wp, hp, mid=body_mid, height=0.40 * hp, max_w=0.72 * wp, color="white", z=z + 0.2)
+
+    def panel(self, x0, y0, x1, y1):
+        self.ax.add_patch(FancyBboxPatch((x0, y0), x1 - x0, y1 - y0,
+                                         boxstyle=f"round,pad=0,rounding_size={self.d(10)}",
+                                         facecolor="white", edgecolor="#c8c8c8", alpha=0.97,
+                                         lw=self.pt(1), zorder=15))
+
+    def text(self, x, y, s, size, **kw):
+        kw.setdefault("color", "#222222"); kw.setdefault("va", "center"); kw.setdefault("zorder", 16)
+        self.ax.text(x, y, s, fontsize=self.pt(size), **kw)
+
+    def line(self, xs, ys, color, width, **kw):
+        kw.setdefault("zorder", 16.5); kw.setdefault("solid_capstyle", "round")
+        self.ax.plot(xs, ys, color=color, lw=self.pt(width), **kw)
+
+
+# ---- title & legend -------------------------------------------------------------------
+def draw_title(c, x0, y1, interstates=False, subtitle=None, others=False):
+    """Bottom-left panel (over Mexico): title, line key, attribution."""
+    d = c.d
+    x1, y0 = x0 + d(510), y1 - d(262 + 32 * (bool(interstates) + bool(others)))
+    c.panel(x0, y0, x1, y1)
+    tx = x0 + d(24)
+    st = NET_STYLE[NET]
+    c.text(tx, y0 + d(40), st["title"], 32, fontweight="bold")
+    c.text(tx, y0 + d(72), subtitle or st["subtitle"], 17, color="#444444", va="top")
+    y = y0 + d(130)
+    for col, label in [(EW_COLOR, "Even numbers run east–west"), (NS_COLOR, "Odd numbers run north–south")]:
+        c.line([tx, tx + d(54)], [y, y], col, LINE_W[True] * 1.3)
+        c.text(tx + d(70), y, label, 17)
+        y += d(32)
+    if others:
+        c.line([tx, tx + d(23)], [y, y], EW_SECOND, OTHER_W * 1.3, alpha=OTHER_ALPHA)
+        c.line([tx + d(31), tx + d(54)], [y, y], NS_SECOND, OTHER_W * 1.3, alpha=OTHER_ALPHA)
+        c.text(tx + d(70), y, NET_STYLE[NET]["others"], 17)
+        y += d(32)
+    if interstates:   # matches the basemap's motorway line (#b4b4b4, 1.4 px at MapLibre scale)
+        c.line([tx, tx + d(54)], [y, y], INTERSTATE_COLOR, 1.6)
+        c.text(tx + d(70), y, "Interstates, for context", 17)
+    c.text(tx, y1 - d(40), "Route data © OpenStreetMap contributors (ODbL)", 11, color="#777777")
+    c.text(tx, y1 - d(20), "Basemap: Positron style via OpenFreeMap · © OpenMapTiles", 11, color="#777777")
+    return (x0, y0, x1, y1)
+
+
+def draw_legend(c, x1, y1, ns, ew):
+    """Bottom-right panel (over the Atlantic): the grid diagram."""
+    d = c.d
+    x0, y0 = x1 - d(590), y1 - d(400)
+    c.panel(x0, y0, x1, y1)
+    c.text(x0 + d(24), y0 + d(36), "Reading the grid", 22, fontweight="bold")
+
+    sx0, sx1 = x0 + d(74), x1 - d(78)
+    sy0, sy1 = y0 + d(104), y1 - d(74)
+    c.ax.add_patch(FancyBboxPatch((sx0, sy0), sx1 - sx0, sy1 - sy0, boxstyle=f"round,pad=0,rounding_size={d(6)}",
+                                  facecolor="#f3f3f1", edgecolor="#bbbbbb", lw=c.pt(0.8), zorder=16))
+    for i, r in enumerate(ns):
+        xx = sx0 + (i + 0.5) * (sx1 - sx0) / len(ns)
+        c.line([xx, xx], [sy0 + d(8), sy1 - d(8)], NS_COLOR, 2.4)
+        c.shield(r, xx, sy0 - d(20), 0.9, z=17, dark=True)
+    for i, r in enumerate(ew):
+        yy = sy0 + (i + 0.5) * (sy1 - sy0) / len(ew)
+        c.line([sx0 + d(8), sx1 - d(8)], [yy, yy], EW_COLOR, 2.4)
+        c.shield(r, sx0 - d(26), yy, 0.9, z=17, dark=True)
+    arrow = dict(arrowstyle=f"-|>,head_width={c.pt(5)},head_length={c.pt(9)}", lw=c.pt(2.2),
+                 color="#444444", zorder=16)
+    down = ew[-1] > ew[0]                     # numbers grow downward (south) on the diagram?
+    left = ns[0] > ns[-1]                     # numbers grow to the left (west)?
+    v = ((sx1 + d(28), sy0 + d(4)), (sx1 + d(28), sy1 - d(4)))
+    c.ax.add_patch(FancyArrowPatch(*(v if down else v[::-1]), **arrow))
+    c.text(sx1 + d(52), (sy0 + sy1) / 2, "increase " + ("southward" if down else "northward"), 13,
+           rotation=-90, ha="center", color="#444444")
+    hz = ((sx1 - d(4), sy1 + d(24)), (sx0 + d(4), sy1 + d(24)))
+    c.ax.add_patch(FancyArrowPatch(*(hz if left else hz[::-1]), **arrow))
+    c.text((sx0 + sx1) / 2, sy1 + d(48), "increase " + ("westward" if left else "eastward"), 13,
+           ha="center", color="#444444")
+    return (x0, y0, x1, y1)
+
+
+# ---- main ----------------------------------------------------------------------------
+def main(out, out_w, ui, interstates=False, label_scale=1.0, style="detailed", other_routes=False, net="US"):
+    global NET, PRIMARY, SECONDARY
+    NET, PRIMARY, SECONDARY = net, geo.NETWORKS[net]["primary"], geo.NETWORKS[net]["secondary"]
+    st = NET_STYLE[net]
+    t0 = time.time()
+    info = style == "infographic"
+    scale = out_w / W
+    out_h = round(H * scale)
+    k = ui * out_w / 3840
+    print(f"output {out_w}x{out_h}px (scale {scale:.3f}, ui {k:.2f})")
+    base, labels = basemap(out_w, out_h, scale, ui, interstates, label_scale, minimal=info)
+
+    c = Canvas(out_w, out_h, scale, k)
+    ax = c.ax
+    ax.imshow(base, extent=(0, W, H, 0), interpolation="none", zorder=0)
+    ax.imshow(labels, extent=(0, W, H, 0), interpolation="none", zorder=6)
+    label_sum = (np.asarray(labels)[:, :, 3] > 40).astype(np.int32).cumsum(0).cumsum(1)
+
+    def label_px(box):  # label pixels under a map-px box (via summed-area table)
+        x0, y0, x1, y1 = (int(v * scale) for v in box)
+        x0, y0 = max(x0, 1), max(y0, 1); x1, y1 = min(x1, out_w - 1), min(y1, out_h - 1)
+        return label_sum[y1, x1] - label_sum[y0 - 1, x1] - label_sum[y1, x0 - 1] + label_sum[y0 - 1, x0 - 1]
+
+    routes = {ref: g for ref in PRIMARY + SECONDARY if (g := load_route(ref, net)) is not None}
+    if info:   # fewer routes, as clean strokes: simplify and round off
+        routes = {ref: g for ref, g in routes.items() if ref in st["info_routes"]}
+        routes = {ref: linemerge(MultiLineString([smooth(p, c.d(3)) for p in parts(g)]))
+                  for ref, g in routes.items()}
+    line_w = {kk: v * (1.6 if info else 1.0) for kk, v in LINE_W.items()}
+    print(f"routes: {sorted(routes)}")
+
+    # every other US route: faint thin lines, no casing, no shields
+    if other_routes:
+        drawn = {str(r) for r in routes}
+        files = [r for r in geo.available(net) if re.sub(r"[EWNSC]$", "", r) not in drawn
+                 and (net == "US" or len(re.match(r"\d+", r).group()) <= 2)]   # skip 3-digit Interstate spurs
+        for ref in files:
+            col = EW_SECOND if int(re.match(r"\d+", ref).group()) % 2 == 0 else NS_SECOND
+            for p in parts(load_route(ref, net)):
+                x, y = p.xy
+                ax.plot(x, y, color=col, lw=c.pt(OTHER_W), alpha=OTHER_ALPHA, solid_capstyle="round",
+                        solid_joinstyle="round", zorder=1.5)
+        print(f"other routes: {len(files)}")
+
+    # lines: secondary underneath, each with a white casing
+    for primary in (False, True):
+        for ref, geom in routes.items():
+            if (ref in PRIMARY) != primary:
+                continue
+            col = (EW_COLOR if is_ew(ref) else NS_COLOR) if primary else (EW_SECOND if is_ew(ref) else NS_SECOND)
+            lw, z = line_w[primary], (4 if primary else 2)
+            for p in parts(geom):
+                x, y = p.xy
+                ax.plot(x, y, color="white", lw=c.pt(lw + CASING), alpha=0.85, solid_capstyle="round",
+                        solid_joinstyle="round", zorder=z)
+                ax.plot(x, y, color=col, lw=c.pt(lw), solid_capstyle="round", solid_joinstyle="round", zorder=z + 0.5)
+
+    # panels first, so shields avoid them
+    if info:   # panels are scaled down relative to the map symbols
+        c.k = k * TITLE_SCALE_INFO
+        placed = [draw_title(c, c.d(10), H - c.d(10), interstates, st["info_subtitle"])]
+        c.k = k * LEGEND_SCALE_INFO
+        placed.append(draw_legend(c, W - c.d(10), H - c.d(10), st["info_ns"], st["info_ew"]))
+    else:
+        placed = [draw_title(c, c.d(10), H - c.d(10), interstates, others=other_routes),
+                  draw_legend(c, W - c.d(10), H - c.d(10), st["legend_ns"], st["legend_ew"])]
+    c.k = k
+
+    def collides(box, pad):
+        x0, y0, x1, y1 = box
+        return any(x0 - pad < cx1 and cx0 < x1 + pad and y0 - pad < cy1 and cy0 < y1 + pad
+                   for cx0, cy0, cx1, cy1 in placed)
+
+    # spatial index of every route's lines, to keep shields away from other routes
+    from shapely import STRtree
+    from shapely.geometry import Point
+    all_parts, part_ref = [], []
+    for ref, geom in routes.items():
+        for p in parts(geom):
+            all_parts.append(p); part_ref.append(ref)
+    tree = STRtree(all_parts)
+    shields_of = {ref: [] for ref in routes}
+
+    def other_route_dist(ref, cx, cy, radius):
+        """Distance to the nearest other route's line, capped at radius."""
+        pt = Point(cx, cy)
+        hits = tree.query(pt, predicate="dwithin", distance=radius)
+        return min([all_parts[i].distance(pt) for i in hits if part_ref[i] != ref], default=radius)
+
+    def place_route(ref, size, spacing, strict):
+        """Walk each line in windows; in each window put the shield at the lowest-cost spot.
+
+        Cost = label pixels under the (padded) shield + closeness to other routes.
+        strict pass: only spots with no label overlap and no other route nearby.
+        relaxed pass: fills long unlabelled stretches, still picking the least-bad spot.
+        """
+        w, h = c.shield_size(ref, size)
+        mine = shields_of[ref]
+        pad = 2 / scale                                      # 2 output px of clearance around labels
+        area = (w + 2 * pad) * (h + 2 * pad) * scale * scale
+        radius = c.d(AVOID_OTHER_ROUTES * size)
+        min_gap = spacing if strict else spacing * 1.6       # relaxed pass: only fill real holes
+        step, window = c.d(6), spacing * 0.6
+        for p in sorted(parts(routes[ref]), key=lambda p: -p.length):
+            if p.length < c.d(20):
+                continue
+            d = min(spacing / 4, p.length / 2)
+            while d < p.length:
+                best = None
+                for dist in np.arange(d, min(d + window, p.length), step):
+                    pt = p.interpolate(dist)
+                    cx, cy = pt.x, pt.y
+                    if not (w < cx < W - w and h < cy < H - h):
+                        continue
+                    if any(math.hypot(cx - a, cy - b) < min_gap for a, b in mine):
+                        continue
+                    box = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+                    if collides(box, c.d(3)):
+                        continue
+                    lab = label_px((box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad)) / area
+                    near = 1 - other_route_dist(ref, cx, cy, radius) / radius   # 0 = clear, 1 = on it
+                    if strict and (lab > 0 or near > 0):
+                        continue
+                    if not strict and lab > 0.06:
+                        continue
+                    cost = lab * 8 + near
+                    if best is None or cost < best[0]:
+                        best = (cost, dist, cx, cy, box)
+                if best is None:
+                    d += window
+                    continue
+                _, dist, cx, cy, box = best
+                placed.append(box)
+                mine.append((cx, cy))
+                c.shield(ref, cx, cy, size)
+                d = dist + spacing
+
+    def place_termini(ref, size):
+        """Infographic: a shield near each end of each separate piece of the route."""
+        w, h = c.shield_size(ref, size)
+        radius, reach, step = c.d(AVOID_OTHER_ROUTES * size), c.d(200), c.d(5)
+        ps = parts(routes[ref])
+        blobs = unary_union([p.buffer(c.d(10)) for p in ps])
+        for blob in getattr(blobs, "geoms", [blobs]):
+            mine = [p for p in ps if p.intersects(blob)]
+            if sum(p.length for p in mine) < c.d(120):
+                continue
+            ends = [p.coords[i] for p in mine for i in (0, -1)]
+            ends = ends[::max(1, len(ends) // 150)]
+            a, b = max(((a, b) for a in ends for b in ends), key=lambda ab: math.dist(*ab))
+            # candidate spots: every sample along the route within `reach` of the end point
+            samples = [(q.x, q.y) for p in mine for q in (p.interpolate(t) for t in np.arange(0, p.length, step))]
+            for end in (a, b):
+                best = None
+                for cx, cy in samples:
+                    r = math.dist((cx, cy), end)
+                    if not (c.d(8) < r < reach) or not (w < cx < W - w and h < cy < H - h):
+                        continue
+                    box = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+                    if collides(box, c.d(3)):
+                        continue
+                    cost = (1 - other_route_dist(ref, cx, cy, radius) / radius) + r / reach * 0.6
+                    if best is None or cost < best[0]:
+                        best = (cost, cx, cy, box)
+                if best:
+                    _, cx, cy, box = best
+                    placed.append(box); shields_of[ref].append((cx, cy)); c.shield(ref, cx, cy, size)
+
+    if info:
+        for ref in PRIMARY + SECONDARY:
+            if ref in routes: place_termini(ref, 1.0 if ref in PRIMARY else SECONDARY_SHIELD)
+        for strict in (True, False):   # an extra shield or two along long routes
+            for ref in PRIMARY:
+                if ref in routes: place_route(ref, 1.0, c.d(SPACING * 3.2), strict)
+    else:
+        for strict in (True, False):
+            for ref in PRIMARY:
+                if ref in routes: place_route(ref, 1.0, c.d(SPACING), strict)
+            for ref in SECONDARY:
+                if ref in routes: place_route(ref, SECONDARY_SHIELD, c.d(SPACING * 1.25), strict)
+    print(f"shields: {len(placed) - 2}")
+
+    c.fig.savefig(out, dpi=72)
+    plt.close(c.fig)
+    Image.open(out).convert("RGB").save(out, optimize=True)
+    print(f"wrote {out} in {time.time() - t0:.0f}s")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("output", nargs="?", default=str(HERE / "us_highways.png"))
+    ap.add_argument("--network", choices=["US", "I"], default="US", help="US routes or Interstates")
+    ap.add_argument("--style", choices=["detailed", "infographic"], default="detailed")
+    ap.add_argument("--width", type=int, help="default 3840 (detailed) / 1600 (infographic)")
+    ap.add_argument("--ui", type=float, help="default 1.3 (detailed) / 2.2 (infographic)")
+    ap.add_argument("--label-scale", type=float, default=1.2, help="multiply basemap (city/state) label sizes")
+    ap.add_argument("--other-routes", action="store_true", help="draw every other route of the network as faint lines")
+    ap.add_argument("--interstates", action="store_true", help="show Interstates/freeways as faint grey lines")
+    a = ap.parse_args()
+    info = a.style == "infographic"
+    main(a.output, a.width or (1600 if info else 3840), a.ui or (2.2 if info else 1.3),
+         a.interstates, a.label_scale, a.style, a.other_routes, a.network)

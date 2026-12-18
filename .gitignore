@@ -1,0 +1,14 @@
+# Python / Node environments
+.venv/
+__pycache__/
+basemap/node_modules/
+
+# Downloaded and generated data (re-create with the scripts; see README)
+data/
+osm/
+
+# Third-party font (SIL OFL); download it yourself, see README
+fonts/*.ttf
+
+# Generated maps
+*.png

@@ -1,0 +1,5 @@
+matplotlib>=3.11
+numpy>=2.5
+osmium>=4.4
+pillow>=13.0
+shapely>=2.2

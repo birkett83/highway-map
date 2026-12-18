@@ -1,0 +1,150 @@
+"""Join gaps in route geometry by following the major road network.
+
+Where a US route shares a road with an Interstate, OSM often tags only the Interstate, so the
+route's own relation has a gap. Each gap is joined by the shortest path over motorway, trunk,
+primary and secondary roads, read from osm/major_roads.osm.pbf, and saved to
+data/bridges/<net>/<ref>.json, which geo.load_route adds automatically.
+
+Prepare the input once (from the lower-48 extract made for extract_routes.py):
+  osmium tags-filter osm/conus.osm.pbf w/highway=motorway,trunk,primary,secondary,motorway_link,trunk_link \
+      -o osm/major_roads.osm.pbf
+
+Usage: bridge_gaps.py [--min-km 5]
+"""
+import heapq, json, math, shutil, sys
+from collections import defaultdict
+import osmium
+from shapely.ops import unary_union, nearest_points
+
+import geo
+
+ROADS = geo.HERE / "osm" / "major_roads.osm.pbf"
+PAD = 0.2           # degrees of road network to search around each gap
+
+
+def gaps(net, ref, min_km):
+    """Gaps between a route's disconnected pieces: the long edges of a minimum spanning tree."""
+    pieces = geo.parts(geo.load_route(ref, net))
+    if not pieces:
+        return []
+    blobs = unary_union([p.buffer(12) for p in pieces])
+    groups = list(getattr(blobs, "geoms", [blobs]))
+    joined, out = {0}, []
+    while len(joined) < len(groups):          # Prim's algorithm
+        i, j, d = min(((i, j, groups[i].distance(groups[j])) for i in joined for j in range(len(groups))
+                       if j not in joined), key=lambda t: t[2])
+        joined.add(j)
+        if d * geo.KM_PER_PX > min_km:
+            p, q = nearest_points(groups[i], groups[j])
+            out.append((geo.to_lonlat(p.x, p.y), geo.to_lonlat(q.x, q.y), d * geo.KM_PER_PX))
+    return out
+
+
+class RoadsInBoxes(osmium.SimpleHandler):
+    """Collect the major-road ways that touch any of the given lon/lat boxes."""
+
+    def __init__(self, boxes):
+        super().__init__()
+        self.boxes, self.ways = boxes, []
+
+    def way(self, w):
+        try:
+            pts = [(round(n.lon, 6), round(n.lat, 6)) for n in w.nodes]
+        except osmium.InvalidLocationError:
+            return
+        for (w0, s0, e0, n0) in self.boxes:
+            if any(w0 <= x <= e0 and s0 <= y <= n0 for x, y in pts[::4] + pts[-1:]):
+                self.ways.append(pts)
+                return
+
+
+def shortest_path(ways, a, b):
+    """Shortest road path from near a to near b (snapping only to the largest connected network)."""
+    graph = defaultdict(list)
+    for pts in ways:
+        for p, q in zip(pts, pts[1:]):
+            d = math.hypot((p[0] - q[0]) * math.cos(math.radians(p[1])), p[1] - q[1])
+            graph[p].append((q, d)); graph[q].append((p, d))
+    best, seen = set(), set()
+    for start in graph:                       # largest connected component
+        if start in seen:
+            continue
+        comp, stack = {start}, [start]
+        while stack:
+            for v, _ in graph[stack.pop()]:
+                if v not in comp:
+                    comp.add(v); stack.append(v)
+        seen |= comp
+        if len(comp) > len(best):
+            best = comp
+    if not best:
+        return None
+    near = lambda t: min(best, key=lambda p: (p[0] - t[0]) ** 2 + (p[1] - t[1]) ** 2)
+    src, dst = near(a), near(b)
+    dist, prev, heap = {src: 0.0}, {}, [(0.0, src)]
+    while heap:
+        du, u = heapq.heappop(heap)
+        if u == dst:
+            break
+        if du > dist.get(u, 1e18):
+            continue
+        for v, wt in graph[u]:
+            if du + wt < dist.get(v, 1e18):
+                dist[v] = du + wt; prev[v] = u
+                heapq.heappush(heap, (du + wt, v))
+    if dst != src and dst not in prev:
+        return None
+    path, node = [dst], dst
+    while node != src:
+        node = prev[node]; path.append(node)
+    return path
+
+
+MAX_KM = 250   # mapping gaps seen so far are up to ~150 km (US 11, Knoxville-Bristol)
+
+
+def main(min_km=5.0):
+    if geo.BRIDGES.exists():
+        shutil.rmtree(geo.BRIDGES)
+    for round_no in range(1, 4):              # joining one gap can expose a smaller one next to it
+        todo = []
+        for net, cfg in geo.NETWORKS.items():
+            for ref in cfg["primary"] + cfg["secondary"]:
+                if ref in geo.REAL_GAPS[net] or not (geo.ROUTES / net / f"{ref}.json").exists():
+                    continue
+                for a, b, km in gaps(net, ref, min_km):
+                    if km > MAX_KM:           # longer than any real mapping gap: report it, don't guess
+                        print(f"  {net} {ref}: {km:.0f} km gap near ({a[1]:.2f}, {a[0]:.2f}) left open: check by hand")
+                    else:
+                        todo.append((net, ref, a, b, km))
+        if not todo:
+            break
+        print(f"round {round_no}: {len(todo)} gaps", flush=True)
+        boxes = [(min(a[0], b[0]) - PAD, min(a[1], b[1]) - PAD, max(a[0], b[0]) + PAD, max(a[1], b[1]) + PAD)
+                 for _, _, a, b, _ in todo]
+        h = RoadsInBoxes(boxes)
+        h.apply_file(str(ROADS), locations=True)
+        added = 0
+        for (net, ref, a, b, km), (w0, s0, e0, n0) in zip(todo, boxes):
+            local = [pts for pts in h.ways if any(w0 <= x <= e0 and s0 <= y <= n0 for x, y in pts)]
+            path = shortest_path(local, a, b)
+            if path is None:
+                if km > 30:
+                    print(f"  {net} {ref}: {km:.0f} km gap near ({a[1]:.2f}, {a[0]:.2f}) left open: no road path")
+                    continue
+                path = []                     # small gap without a road path: a straight join is invisible enough
+            line = [list(a)] + [list(p) for p in reversed(path)] + [list(b)]   # tie to the exact gap ends
+            f = geo.BRIDGES / net / f"{ref}.json"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            data = json.loads(f.read_text()) if f.exists() else {"ways": []}
+            data["ways"].append(line)
+            f.write_text(json.dumps(data))
+            added += 1
+            print(f"  {net} {ref}: joined {km:.0f} km gap near ({a[1]:.2f}, {a[0]:.2f})")
+        if not added:
+            break
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    main(float(args[args.index("--min-km") + 1]) if "--min-km" in args else 5.0)
