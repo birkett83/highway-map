@@ -35,13 +35,17 @@ HERE = pathlib.Path(__file__).parent
 SIGN_FONT = FontProperties(fname=str(HERE / "fonts" / "Overpass-Bold.ttf"))
 
 # ---- styling (design px at 3840 wide) -----------------------------------------
-EW_COLOR = "#b3261e"     # east-west: brick red
-NS_COLOR = "#1f4e9c"     # north-south: deep blue
-EW_SECOND = "#d98a80"
-NS_SECOND = "#86a3d1"
+# East-west / north-south colours, then their pale versions for secondary and other routes.
+# Interstates take the red and blue of their shield. US route shields are plain black and white,
+# so they get brown (the colour of "Historic US Route" signs) and amber, to set the two apart.
+COLORS = {
+    "US": ("#6e3b1a", "#d08c00", "#b48a6c", "#e8c070"),   # brown / amber
+    "I": ("#b3261e", "#1f4e9c", "#d98a80", "#86a3d1"),    # brick red / deep blue
+}
+EW_COLOR, NS_COLOR, EW_SECOND, NS_SECOND = COLORS["US"]   # set per network in main()
 OTHER_W, OTHER_ALPHA = 1.2, 0.75             # all other US routes (--other-routes)
 CONTEXT_COLOR, CONTEXT_W = "#a9a9a9", 1.8    # --other-network: the other network as plain gray lines
-LINE_W = {True: 3.0, False: 2.0}           # primary / secondary route line width
+LINE_W = {True: 3.6, False: 2.4}           # primary / secondary route line width
 CASING = 2.0                                # white outline added around route lines
 SHIELD_H = 32                               # primary shield height (square sign, like the real 24"x24")
 SHIELD_W = {1: 32, 2: 32, 3: 40}            # by number of digits (3-digit signs are 30"x24")
@@ -544,11 +548,11 @@ def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11):
                                   facecolor="#f3f3f1", edgecolor="#bbbbbb", lw=c.pt(0.8), zorder=16))
     for i, r in enumerate(ns):
         xx = sx0 + (i + 0.5) * (sx1 - sx0) / len(ns)
-        c.line([xx, xx], [sy0 + d(8), sy1 - d(8)], NS_COLOR, 2.4)
+        c.line([xx, xx], [sy0 + d(8), sy1 - d(8)], NS_COLOR, 2.9)
         c.shield(r, xx, sy0 - d(20), 0.9, z=17, dark=True)
     for i, r in enumerate(ew):
         yy = sy0 + (i + 0.5) * (sy1 - sy0) / len(ew)
-        c.line([sx0 + d(8), sx1 - d(8)], [yy, yy], EW_COLOR, 2.4)
+        c.line([sx0 + d(8), sx1 - d(8)], [yy, yy], EW_COLOR, 2.9)
         c.shield(r, sx0 - d(26), yy, 0.9, z=17, dark=True)
     arrow = dict(arrowstyle=f"-|>,head_width={c.pt(5)},head_length={c.pt(9)}", lw=c.pt(2.2),
                  color="#444444", zorder=16)
@@ -568,8 +572,9 @@ def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11):
 # ---- main ----------------------------------------------------------------------------
 def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed", other_routes=False, net="US",
          labels="freetype"):
-    global NET, PRIMARY, SECONDARY
+    global NET, PRIMARY, SECONDARY, EW_COLOR, NS_COLOR, EW_SECOND, NS_SECOND
     NET, PRIMARY, SECONDARY = net, geo.NETWORKS[net]["primary"], geo.NETWORKS[net]["secondary"]
+    EW_COLOR, NS_COLOR, EW_SECOND, NS_SECOND = COLORS[net]
     st = NET_STYLE[net]
     t0 = time.time()
     info = style == "infographic"
