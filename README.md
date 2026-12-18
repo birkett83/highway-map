@@ -39,7 +39,7 @@ This project was made by [Claude Code](https://claude.com/claude-code), prompted
 
 These maps were made in a Debian 13 dev container with Python 3.15 and Node.js 26. The container image already had Python and Node; the rest was installed by the commands below and under [Running it](#running-it).
 
-- **[osmium-tool](https://osmcode.org/osmium-tool/)** (`apt install osmium-tool`) cuts the OSM file down to the lower 48 and the roads needed.
+- **[osmium-tool](https://osmcode.org/osmium-tool/)** (`sudo apt-get update && sudo apt-get install osmium-tool`) cuts the OSM file down to the lower 48 and the roads needed.
 - **Python 3**, with the packages in `requirements.txt` (pyosmium, shapely, matplotlib, freetype-py, Pillow, numpy).
 - **Node.js**, with MapLibre GL and Playwright (`basemap/package.json`), to render the basemap.
 - **Chromium**, which MapLibre runs in, headless and without a GPU. It isn't in the usual container images: `npx playwright install --with-deps chromium` downloads Playwright's own build (about 700 MB) and the system libraries it needs, which takes root.

@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [west, north, W, H, outdir, zoomArg, prArg, ...extra] = process.argv.slice(2);
+const MINIMAL = extra.includes('minimal');       // infographic: land, water, borders, state names only
+const LABEL_SCALE = +(extra.find(a => a.startsWith('labelscale='))?.split('=')[1] ?? 1);
 const LABEL_JSON = extra.includes('labeljson');
 
 // Value of a zoom-dependent size expression ("interpolate" linear/exponential, "step") at zoom z.
