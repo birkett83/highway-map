@@ -43,14 +43,24 @@ These maps were made in a dev container built from this minimal `.devcontainer/d
 }
 ```
 
-The rest was installed by the commands below and under [Running it](#running-it).
+The rest is installed by the commands under [Setup](#setup).
 
-- **[osmium-tool](https://osmcode.org/osmium-tool/)** (`sudo apt-get update && sudo apt-get install osmium-tool`) cuts the OSM file down to the lower 48 and the roads needed.
+- **[osmium-tool](https://osmcode.org/osmium-tool/)** cuts the OSM file down to the lower 48 and the roads needed.
 - **Python 3**, with the packages in `requirements.txt` (pyosmium, shapely, matplotlib, freetype-py, Pillow, numpy).
 - **Node.js**, with MapLibre GL and Playwright (`basemap/package.json`), to render the basemap.
-- **Chromium**, which MapLibre runs in, headless and without a GPU. It isn't in the usual container images: `npx playwright install --with-deps chromium` downloads Playwright's own build (about 700 MB) and the system libraries it needs, which takes root.
+- **Chromium**, which MapLibre runs in, headless and without a GPU. It isn't in the usual container images, so Playwright downloads its own build (about 700 MB) and the system libraries it needs, which takes root.
 - **Disk:** about 11 GB for the US extract, or about 100 GB if you use a planet file.
 - **Internet access** to download the OSM data and fonts, and to fetch the basemap tiles from OpenFreeMap. The rendered basemap is cached in `data/`, so later runs don't fetch it again.
+
+### Setup
+
+From the project folder:
+
+```sh
+sudo apt-get update && sudo apt-get install osmium-tool
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+(cd basemap && npm install && npx playwright install --with-deps chromium)
+```
 
 ### Fonts
 
@@ -66,9 +76,6 @@ for w in Regular Medium Bold; do curl -L -o fonts/NotoSans-$w.ttf \
 ## Running it
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-(cd basemap && npm install && npx playwright install --with-deps chromium)
-
 # OSM data: Geofabrik's US extract (about 11 GB) works, and so does a full planet file.
 mkdir -p osm && curl -L -o osm/us-latest.osm.pbf https://download.geofabrik.de/north-america/us-latest.osm.pbf
 osmium extract -b -126,23.5,-65.5,50.5 osm/us-latest.osm.pbf -o osm/conus.osm.pbf     # lower 48
@@ -104,6 +111,6 @@ On Linux inside VS Code, headless Chromium needs `WAYLAND_DISPLAY` and `DISPLAY`
 
 - **Code and documentation:** CC0 1.0. They're dedicated to the public domain; see `LICENSE`.
 - **Map data:** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [ODbL](https://opendatacommons.org/licenses/odbl/). The images are produced works under the ODbL, so if you reuse them, keep the OpenStreetMap credit.
-- **Basemap:** the Positron style via OpenFreeMap, © [OpenMapTiles](https://openmaptiles.org). Keep this credit too. Both credits are printed on the maps.
+- **Basemap:** the Positron style via OpenFreeMap, © [OpenMapTiles](https://openmaptiles.org). Keep this credit too; both are printed on the maps.
 - **Shield outlines:** adapted from the US route and Interstate sign drawings on Wikimedia Commons, which are in the public domain. The Interstate shield is a registered trademark of AASHTO; it appears here only to identify the routes.
 - **Fonts:** Overpass, © The Overpass Project Authors, and Noto Sans, © The Noto Project Authors, both under the SIL Open Font License 1.1. They aren't included in this repository.
