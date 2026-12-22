@@ -29,15 +29,17 @@ NETWORKS = {
 
 # Gaps that are real and must not be joined.
 REAL_GAPS = {
-    "US": {2},                      # US 2 is in two parts; its old route between them ran through Canada
+    "US": {422},                    # US 422 is in two parts, Cleveland-Ebensburg and Hershey-King of Prussia
     # Interstates still being built in separate pieces (99: Bald Eagle-Williamsport is still US 220), plus numbers used twice in different regions
     # (76: CO-NE and OH-NJ, 84: OR-UT and PA-MA, 86: ID and PA-NY, 87: NY and NC, 88: IL and NY)
-    "I": {69, 49, 73, 74, 11, 22, 57, 99, 76, 84, 86, 87, 88},
+    "I": {69, 49, 73, 74, 11, 22, 42, 57, 99, 76, 84, 86, 87, 88},
     "KR": set(),
 }
 # Routes with real gaps that are long and short breaks that are only mapping: gaps longer than this
 # many km are left open, shorter ones are still joined.
 OPEN_ABOVE_KM = {
+    # US 2 is in two parts; its old route between them ran through Canada (it has short mapping gaps too)
+    "US": {2: 300},
     # KR 20 isn't built between Jangsu and Daegu (traffic uses Route 12); KR 65 isn't finished
     # between Samcheok and Yeongdeok
     "KR": {20: 50, 65: 50},
@@ -52,8 +54,8 @@ OPEN_ABOVE_KM = {
 # right of centering Mokpo-to-Pohang (their labels' outer edges) in the space right of the panels.
 # routes / roads: the osmium-filtered inputs for extract_routes.py and bridge_gaps.py (see README).
 # km_scale: cos(typical latitude), for distances (cos 39 deg in the US, cos 36 deg in Korea).
-# join_px, min_gap_km: route pieces within 2 x join_px map px count as touching, and gaps beyond that
-# are joined if longer than min_gap_km (bridge_gaps.py). Korea is drawn about 3x larger, so it needs finer values.
+# join_px, min_gap_km: gaps between route pieces longer than min_gap_km are joined (bridge_gaps.py);
+# join_px caps the buffer used to group nearby pieces first. Korea is drawn about 3x larger, so it needs finer values.
 # header: where the title panel goes: "center" (default) or "left" at the top, or "stacked" at the top
 # right, above the legend. panel_side: "left" puts the legend (and a stacked header) at the left.
 # bridge_roads: if given, gaps are joined only along these highway types, and a gap with no such

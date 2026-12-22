@@ -2,8 +2,8 @@
 
 Where a US route shares a road with an Interstate, OSM often tags only the Interstate, so the
 route's own relation has a gap. Each gap is joined by the shortest path over motorway, trunk,
-primary and secondary roads, read from osm/major_roads.osm.pbf, and saved to
-data/bridges/<net>/<ref>.json, which geo.load_route adds automatically.
+primary and secondary roads (preferring the first two), read from osm/major_roads.osm.pbf, and
+saved to data/bridges/<net>/<ref>.json, which geo.load_route adds automatically.
 
 Prepare the input once (from the lower-48 extract made for extract_routes.py; for South Korea the
 README makes osm/kr_major_roads.osm.pbf the same way):
@@ -12,7 +12,7 @@ README makes osm/kr_major_roads.osm.pbf the same way):
 
 Usage: bridge_gaps.py [US|KR] [--min-km N]   (default: the country's min_gap_km in geo.py)
 """
-import heapq, json, math, shutil, sys
+import heapq, json, math, re, shutil, sys
 from collections import defaultdict
 import osmium
 from shapely.ops import unary_union, nearest_points
@@ -23,12 +23,16 @@ PAD = 0.2           # degrees of road network to search around each gap
 
 
 def gaps(net, ref, min_km):
-    """Gaps between a route's disconnected pieces: the long edges of a minimum spanning tree."""
+    """Gaps between a route's disconnected pieces: the long edges of a minimum spanning tree.
+    Nearby pieces are grouped first; each gap is measured between the lines themselves, not their
+    buffers (which would make every gap shorter by twice the buffer)."""
     pieces = geo.parts(geo.load_route(ref, net))
     if not pieces:
         return []
-    blobs = unary_union([p.buffer(geo.COUNTRIES[geo.COUNTRY]["join_px"]) for p in pieces])
-    groups = list(getattr(blobs, "geoms", [blobs]))
+    # buffer at most half of min_km, so that no gap longer than min_km is swallowed into one group
+    r = min(geo.COUNTRIES[geo.COUNTRY]["join_px"], min_km / geo.KM_PER_PX / 2)
+    blobs = unary_union([p.buffer(r) for p in pieces])
+    groups = [unary_union([p for p in pieces if blob.intersects(p)]) for blob in getattr(blobs, "geoms", [blobs])]
     joined, out = {0}, []
     while len(joined) < len(groups):          # Prim's algorithm
         i, j, d = min(((i, j, groups[i].distance(groups[j])) for i in joined for j in range(len(groups))
@@ -56,17 +60,18 @@ class RoadsInBoxes(osmium.SimpleHandler):
             return
         for (w0, s0, e0, n0) in self.boxes:
             if any(w0 <= x <= e0 and s0 <= y <= n0 for x, y in pts[::4] + pts[-1:]):
-                self.ways.append(pts)
+                self.ways.append((pts, 1.0 if w.tags.get("highway", "").startswith(FAST) else SLOW))
                 return
 
 
 def shortest_path(ways, a, b, max_snap=None):
-    """Shortest road path from near a to near b (snapping only to the largest connected network).
-    With max_snap (degrees), None if either end is farther than that from the network."""
+    """Shortest road path from near a to near b (snapping only to the largest connected network),
+    over (points, cost factor) ways. With max_snap (degrees), None if either end is farther than
+    that from the network."""
     graph = defaultdict(list)
-    for pts in ways:
+    for pts, factor in ways:
         for p, q in zip(pts, pts[1:]):
-            d = math.hypot((p[0] - q[0]) * math.cos(math.radians(p[1])), p[1] - q[1])
+            d = factor * math.hypot((p[0] - q[0]) * math.cos(math.radians(p[1])), p[1] - q[1])
             graph[p].append((q, d)); graph[q].append((p, d))
     best, seen = set(), set()
     for start in graph:                       # largest connected component
@@ -105,6 +110,28 @@ def shortest_path(ways, a, b, max_snap=None):
     return path
 
 
+def repair_refs(net):
+    """Every route number the maps draw: the grid routes and the thin "other routes" (split variants
+    such as 31E/31W are joined as 31), but not 3-digit Interstate spurs, whose numbers are reused
+    from state to state and are drawn only as gray context."""
+    refs = {int(re.match(r"\d+", r).group()) for r in geo.available(net)}
+    if net == "I":
+        refs = {r for r in refs if r < 100}
+    grid = geo.NETWORKS[net]["primary"] + geo.NETWORKS[net]["secondary"]
+    return grid + sorted(refs - set(grid))
+
+
+# Path costs: motorways and trunk roads at their length, other roads a little dearer, so that a
+# route sharing a freeway follows it rather than an old road alongside (US 61 at Memphis, US 67/I-57).
+FAST, SLOW = ("motorway", "trunk"), 1.3
+DETOUR = 2.5        # a short gap whose road path is this much longer is a dead end: join it straight
+
+
+def path_km(path):
+    return sum(math.hypot((p[0] - q[0]) * math.cos(math.radians(p[1])), p[1] - q[1]) * 111.2
+               for p, q in zip(path, path[1:]))
+
+
 MAX_KM = 250   # mapping gaps seen so far are up to ~150 km (US 11, Knoxville-Bristol)
 
 
@@ -119,8 +146,8 @@ def main(country="US", min_km=None):
     for round_no in range(1, 4):              # joining one gap can expose a smaller one next to it
         todo = []
         for net in nets:
-            for ref in geo.NETWORKS[net]["primary"] + geo.NETWORKS[net]["secondary"]:
-                if ref in geo.REAL_GAPS[net] or not (geo.ROUTES / net / f"{ref}.json").exists():
+            for ref in repair_refs(net):
+                if ref in geo.REAL_GAPS[net] or not geo.raw_ways(net, ref):
                     continue
                 for a, b, km in gaps(net, ref, min_km):
                     if km > geo.OPEN_ABOVE_KM.get(net, {}).get(ref, 1e9):
@@ -139,8 +166,12 @@ def main(country="US", min_km=None):
         h.apply_file(str(geo.HERE / "osm" / cfg["roads"]), locations=True)
         added = 0
         for (net, ref, a, b, km), (w0, s0, e0, n0) in zip(todo, boxes):
-            local = [pts for pts in h.ways if any(w0 <= x <= e0 and s0 <= y <= n0 for x, y in pts)]
+            local = [(pts, f) for pts, f in h.ways if any(w0 <= x <= e0 and s0 <= y <= n0 for x, y in pts)]
             path = shortest_path(local, a, b, 0.005 if cfg.get("bridge_roads") else None)   # ~0.5 km
+            if path and km <= 30 and path_km(path) > DETOUR * km and not cfg.get("bridge_roads"):
+                print(f"  {net} {ref}: {km:.0f} km gap near ({a[1]:.2f}, {a[0]:.2f}): road path is "
+                      f"{path_km(path):.0f} km, joined straight")
+                path = []
             if path is None:
                 if cfg.get("bridge_roads"):           # only joins along these roads: otherwise a real gap
                     if round_no == 1:
