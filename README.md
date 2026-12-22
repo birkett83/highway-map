@@ -93,7 +93,7 @@ osmium tags-filter osm/conus.osm.pbf w/highway=motorway,trunk,primary,secondary,
 .venv/bin/python check_routes.py US         # optional: ends and remaining gaps (or: I, or a list of refs)
 
 .venv/bin/python render_map.py us_highways_1440p.png --height 1440
-.venv/bin/python render_map.py interstates_1440p.png --height 1440 --network I
+.venv/bin/python render_map.py us_interstates_1440p.png --height 1440 --network I
 .venv/bin/python render_map.py us_highways_1440p_all_routes_interstates.png --height 1440 --other-routes --other-network
 ```
 
