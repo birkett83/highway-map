@@ -1,14 +1,16 @@
-"""Render a US Numbered Highway (or Interstate) grid map (PNG) over OpenFreeMap's Positron style.
+"""Render a highway grid map (PNG) over OpenFreeMap's Positron style: US Numbered Highways,
+Interstates, or South Korean expressways.
 
 Usage:
-  .venv/bin/python render_map.py [output.png] [--network US|I] [--width 3840] [--ui 1.3] ...
+  .venv/bin/python render_map.py [output.png] [--network US|I|KR] [--height 2160] [--ui 1.3] ...
 
---width  output image width in pixels (height follows from the map extent)
+--height output image height in pixels (the width follows from the map's frame: 16:9 for the
+         US, square for South Korea)
 --ui     extra multiplier for shields, lines, text and the legend (default 1.3: big enough
          to read a 4K image shown full-screen on a 1440p monitor)
 
-All symbol sizes below are "design pixels" for a 3840px-wide image; they scale with
---width so the map looks the same at any size, and with --ui on top of that.
+All symbol sizes below are "design pixels" for a 2160px-tall image; they scale with
+--height so the map looks the same at any size, and with --ui on top of that.
 Route data: data/routes (extract_routes.py), with gap repairs from bridge_gaps.py.
 """
 import argparse, json, math, os, pathlib, re, subprocess, time
@@ -34,21 +36,27 @@ HERE = pathlib.Path(__file__).parent
 # Overpass (SIL OFL), a free typeface modeled on the "Highway Gothic" lettering of US road signs
 SIGN_FONT = FontProperties(fname=str(HERE / "fonts" / "Overpass-Bold.ttf"))
 
-# ---- styling (design px at 3840 wide) -----------------------------------------
+# ---- styling (design px at 2160 tall) -----------------------------------------
 # East-west / north-south colors, then their pale versions for secondary and other routes.
 # Interstates take the red and blue of their shield. US route shields are plain black and white,
 # so they get brown (the color of "Historic US Route" signs) and amber, to set the two apart.
 COLORS = {
     "US": ("#6e3b1a", "#d08c00", "#b48a6c", "#e8c070"),   # brown / amber
     "I": ("#b3261e", "#1f4e9c", "#d98a80", "#86a3d1"),    # brick red / deep blue
+    "KR": ("#b3261e", "#1f4e9c", "#d98a80", "#86a3d1"),   # the same: Korean expressway shields are red and blue too
 }
 EW_COLOR, NS_COLOR, EW_SECOND, NS_SECOND = COLORS["US"]   # set per network in main()
+# Routes outside the grid, in their own line color (their shields stay as on the real sign): KR 1
+# (Gyeongbu) was numbered before the grid. Amber can't be mistaken for anything else on the map;
+# dark green, purple and charcoal were tried (2026-12-22).
+EXCEPTIONS = {"KR": {1: "#e08a00"}}
 OTHER_W, OTHER_ALPHA = 1.2, 0.75             # all other US routes (--other-routes)
 CONTEXT_COLOR, CONTEXT_W = "#a9a9a9", 1.8    # --other-network: the other network as plain gray lines
 LINE_W = {True: 3.6, False: 2.4}           # primary / secondary route line width
 CASING = 2.0                                # white outline added around route lines
 SHIELD_H = 32                               # primary shield height (square sign, like the real 24"x24")
 SHIELD_W = {1: 32, 2: 32, 3: 40}            # by number of digits (3-digit signs are 30"x24")
+SHIELD_W_NET = {"KR": {1: 32, 2: 32, 3: 32}}  # Korean signs are the same size whatever the number
 DIGIT_CONDENSE = 0.95                       # horizontal squeeze of shield numerals
 SECONDARY_SHIELD = 0.82                     # secondary shields are this much smaller
 SPACING = 250                               # design px between shields of one route
@@ -68,11 +76,20 @@ NET_STYLE = {
               info_ns=(5, 25, 55, 75, 95), info_ew=(90, 70, 40, 10), others="Other Interstates", context="US routes, for context",
               note="Only key routes are highlighted. Other numbers usually fit between their neighbors, "
                    "e.g. I\u201164 runs between I\u201140 and I\u201170."),
+    "KR": dict(title="South Korean Expressways", subtitle="A grid of 0s and 5s, numbered like the US Interstates",
+               legend_ns=(15, 25, 35, 45, 55, 65), legend_ew=(60, 40, 20, 10), legend_shield=1.0,
+               exception_key="Route 1, the exception",
+               # the infographic is unfinished: not rendered for Korea yet (see NOTES.md)
+               info_subtitle="Key routes of the grid", info_routes=[10, 20, 30, 40, 50, 60, 1, 15, 25, 35, 45, 55, 65],
+               info_ns=(15, 25, 35, 45, 55, 65), info_ew=(60, 50, 40, 30, 20, 10), others="Other expressways", context=None,
+               note="Only key routes are highlighted. Other numbers usually fit between their neighbors, "
+                    "e.g. Route\u00a017 runs between Routes\u00a015 and\u00a025. The exception is Route\u00a01, "
+                    "the Gyeongbu Expressway from Seoul to Busan, which was numbered before the grid."),
 }
 NET, PRIMARY, SECONDARY = "US", [], []      # set by main()
 TITLE_SCALE_INFO = 0.8                      # infographic: title panel relative to map symbols
 LEGEND_SCALE_INFO = 0.62                    # infographic: legend panel (kept compact, clear of Florida)
-LABEL_PR = 1.3                              # basemap label size (MapLibre pixel ratio at 3840)
+LABEL_PR = 1.3                              # basemap label size (MapLibre pixel ratio at 2160 tall)
 
 
 def is_ew(ref):
@@ -119,7 +136,10 @@ class HintedFont:
             g = self.face.glyph; b = g.bitmap
             bmp = (np.array(b.buffer, np.uint8).reshape(b.rows, b.pitch)[:, :b.width] if b.rows
                    else np.zeros((0, 0), np.uint8))
-            self.glyphs[ch] = (bmp, g.bitmap_left, g.bitmap_top, (g.advance.x + 32) >> 6)
+            adv = (g.advance.x + 32) >> 6
+            if ch == " ":                  # below 10 px a hinted space is 2 px and words run together
+                adv = max(adv, 3)
+            self.glyphs[ch] = (bmp, g.bitmap_left, g.bitmap_top, adv)
         return self.glyphs[ch]
 
     def getlength(self, text):
@@ -186,9 +206,10 @@ def halo_of(mask, stroke):
     return Image.fromarray(out, "L"), -stroke
 
 
-def freetype_labels(folder, out_w, out_h, pr):
+def freetype_labels(folder, out_w, out_h, pr, avoid=()):
     """Draw the labels MapLibre placed (labels.json) with FreeType hinting via Pillow: whole-pixel
-    baselines and centers, a white halo, and pixel-snapped dots for cities. Returns an RGBA image."""
+    baselines and centers, a white halo, and pixel-snapped dots for cities. Labels cut off by the
+    frame's edge or touching a panel (avoid: boxes in output px) are left out. Returns an RGBA image."""
     doc = json.loads((folder / "labels.json").read_text())
     halo = Image.new("L", (out_w, out_h))                     # halo coverage
     ink = Image.new("L", (out_w, out_h))                      # text/dot coverage
@@ -206,13 +227,6 @@ def freetype_labels(folder, out_w, out_h, pr):
         text = lab["text"].upper() if rule["uppercase"] else lab["text"]
         col = LABEL_COLORS.get(lab["layer"], LABEL_TEXT)
         x, y = lab["x"], lab["y"]
-        if rule["icon"]:                                       # city dot, centered on a pixel center
-            cx, cy = math.floor(x), math.floor(y)
-            dia = max(2.5, rule["icon"] * 0.85)
-            for img, extra in ((halo, 2.0), (ink, 0.0)):
-                mask, off = disc(dia + extra)
-                img.paste(255, (cx - off, cy - off), mask)
-            cd.ellipse((cx - 3, cy - 3, cx + 3, cy + 3), fill=col)
         if rule["anchor"] == "bottom":
             pos = text_origin(font, text, x, y + rule["offset"][1] - LABEL_BASELINE * rule["size"])
         else:
@@ -221,6 +235,20 @@ def freetype_labels(folder, out_w, out_h, pr):
         if m is None:
             continue
         px, py = pos[0] + ox, pos[1] + oy
+        if px < 0 or py < 0 or px + m.width > out_w or py + m.height > out_h:
+            continue                                           # cut off by the frame's edge: leave it out
+        lx0, ly0 = min(px, math.floor(x) - 4), min(py, math.floor(y) - 4)   # text and city dot, with halo
+        lx1, ly1 = max(px + m.width, math.floor(x) + 4), max(py + m.height, math.floor(y) + 4)
+        if any(lx0 - stroke < bx1 and bx0 < lx1 + stroke and ly0 - stroke < by1 and by0 < ly1 + stroke
+               for bx0, by0, bx1, by1 in avoid):
+            continue                                           # under a panel: leave it out
+        if rule["icon"]:                                       # city dot, centered on a pixel center
+            cx, cy = math.floor(x), math.floor(y)
+            dia = max(2.5, rule["icon"] * 0.85)
+            for img, extra in ((halo, 2.0), (ink, 0.0)):
+                mask, off = disc(dia + extra)
+                img.paste(255, (cx - off, cy - off), mask)
+            cd.ellipse((cx - 3, cy - 3, cx + 3, cy + 3), fill=col)
         hm, ho = halo_of(m, stroke)
         halo.paste(255, (px + ho, py + ho), hm)
         ink.paste(255, (px, py), m)
@@ -234,30 +262,35 @@ def freetype_labels(folder, out_w, out_h, pr):
     return Image.fromarray(np.dstack([out_rgb, alpha * 255]).round().astype(np.uint8), "RGBA")
 
 
-def basemap(out_w, out_h, scale, ui, label_scale=1.0, minimal=False, labels="freetype"):
+def basemap(out_w, out_h, scale, ui, label_scale=1.0, minimal=False, labels="freetype", avoid=()):
     """Render (or reuse) Positron chunks for this output size; return (base, labels) RGBA."""
-    pr = round(LABEL_PR * ui * out_w / 3840, 2)   # 1600 CSS px * 0.01 steps keeps chunk sizes integral
+    pr = round(LABEL_PR * ui * out_h / 2160, 2)   # 1600 CSS px * 0.01 steps keeps chunk sizes integral
     world_out = WORLD * scale
     zoom = math.log2(world_out / (512 * pr))
-    folder = DATA / (f"positron_{out_w}x{out_h}_{pr:g}_f{W}"
+    # the frame's corner is in the name too, so a frame that moves doesn't reuse a stale basemap
+    # (US folder names predate countries and keep their old form)
+    prefix = "" if geo.COUNTRY == "US" else f"{geo.COUNTRY.lower()}_{WEST:.4f}_{NORTH:.4f}_"
+    country = geo.COUNTRIES[geo.COUNTRY]
+    hide = [f"hide={country['hide_label']}"] + ([f"drop={','.join(country['drop_labels'])}"] if "drop_labels" in country else [])
+    folder = DATA / (f"{prefix}positron_{out_w}x{out_h}_{pr:g}_f{W}"
                      + (f"_labels{label_scale:g}" if label_scale != 1 else "") + ("_minimal" if minimal else ""))
     if not list(folder.glob("labels_*.png")):
         env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
         subprocess.run(["node", str(HERE / "basemap" / "render_basemap.mjs"), str(WEST), str(NORTH),
                         str(out_w), str(out_h), str(folder), f"{zoom:.5f}", f"{pr:g}"]
                        + (["minimal"] if minimal else [])
-                       + [f"labelscale={label_scale:g}"],
+                       + [f"labelscale={label_scale:g}"] + hide,
                        check=True, env=env)
     if labels == "freetype" and not minimal:
         if not (folder / "labels.json").exists():
             env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
             subprocess.run(["node", str(HERE / "basemap" / "render_basemap.mjs"), str(WEST), str(NORTH),
                             str(out_w), str(out_h), str(folder), f"{zoom:.5f}", f"{pr:g}", "labeljson",
-                            f"labelscale={label_scale:g}"], check=True, env=env)
+                            f"labelscale={label_scale:g}"] + hide, check=True, env=env)
     imgs = []
     for layer in ("base", "labels"):
         if layer == "labels" and labels == "freetype" and not minimal:
-            imgs.append(freetype_labels(folder, out_w, out_h, pr))
+            imgs.append(freetype_labels(folder, out_w, out_h, pr, avoid))
             continue
         img = Image.new("RGBA", (out_w, out_h))
         for f in folder.glob(f"{layer}_*.png"):
@@ -307,9 +340,35 @@ I_SHIELD = {
 }
 
 
-def svg_path(name, fx, fy):
-    """One I_SHIELD outline (absolute M/L/C/Z only), with each SVG coordinate mapped by fx / fy."""
-    d, (sx, sy, tx, ty) = I_SHIELD[name]
+# South Korean expressway marker from File:Korea_Expressway_No.10.svg (500 x 500 box, y down), its
+# relative path commands made absolute: white badge with a gray edge, red top band, blue body. In the
+# file the two bands also have an 11-unit white stroke, which separates them.
+KR_SHIELD = {
+    "outer": ("M 250.50,20.75 C 269.05,38.95 282.10,53.56 310.73,53.56 C 343.30,53.56 353.50,37.99 372.26,17.64 "
+              "L 481.84,130.81 C 481.84,130.81 436.65,163.02 436.65,220.18 C 436.65,262.10 450.20,267.94 463.20,290.16 "
+              "C 470.20,302.84 479.85,326.00 479.85,348.20 C 479.85,395.71 441.50,444.46 360.44,444.46 L 292.43,444.46 "
+              "C 277.02,444.46 270.50,456.50 261.65,467.65 L 250.49,481.69 L 239.35,467.65 "
+              "C 230.50,456.50 223.97,444.46 208.56,444.46 L 140.56,444.46 C 59.50,444.46 21.15,395.71 21.15,348.20 "
+              "C 21.15,326.00 30.80,302.84 37.80,290.16 C 50.80,267.94 64.35,262.10 64.35,220.17 "
+              "C 64.35,163.02 19.16,130.81 19.16,130.81 L 128.74,17.64 C 147.50,37.99 158.50,53.56 190.28,53.56 "
+              "C 219.30,53.56 231.95,38.95 250.50,20.75 Z", (1, 1, 0, 0)),
+    "red": ("M 61.66,153.46 C 56.35,145.05 50.08,137.29 43.00,130.35 L 128.09,41.89 "
+            "C 143.73,58.85 165.34,70.41 190.34,70.41 C 213.79,70.41 235.05,59.36 250.50,44.20 "
+            "C 265.95,59.36 287.20,70.41 310.66,70.41 C 335.66,70.41 357.28,58.85 372.91,41.89 "
+            "L 458.00,130.35 C 450.92,137.29 444.66,145.04 439.35,153.45 L 61.66,153.46 Z", (1, 1, 0, 0)),
+    "blue": ("M 439.35,153.45 C 427.03,173.01 419.89,196.12 419.89,220.89 C 419.89,250.09 425.74,267.58 442.41,289.07 "
+             "C 452.82,302.48 463.05,329.16 463.05,347.39 C 463.05,391.76 426.45,427.72 362.12,427.72 "
+             "L 291.45,427.72 C 278.61,427.72 267.17,433.69 259.79,442.97 L 250.51,454.67 L 241.22,442.97 "
+             "C 233.85,433.69 222.41,427.72 209.57,427.72 L 138.89,427.72 C 74.56,427.72 37.96,391.76 37.96,347.39 "
+             "C 37.96,329.16 48.19,302.48 58.59,289.07 C 75.27,267.58 81.11,250.09 81.11,220.89 "
+             "C 81.11,196.13 73.99,173.01 61.66,153.46 L 439.35,153.45 Z", (1, 1, 0, 0)),
+}
+KR_BOX = (19.16, 17.64, 481.84, 481.69)     # the outline's extent in the file
+
+
+def svg_path(name, fx, fy, table=I_SHIELD):
+    """One shield outline (absolute M/L/C/Z only), with each SVG coordinate mapped by fx / fy."""
+    d, (sx, sy, tx, ty) = table[name]
     ops = {"M": (Path.MOVETO, 1), "L": (Path.LINETO, 1), "C": (Path.CURVE4, 3)}
     verts, codes, tok = [], [], d.replace(",", " ").split()
     i = 0
@@ -326,15 +385,15 @@ def svg_path(name, fx, fy):
     return Path(verts, codes)
 
 
-def hinted_axis(size_px, knots):
+def hinted_axis(size_px, knots, lo=0.0, hi=600.0):
     """Piecewise-linear map from SVG units (0-600) to output px within a size_px box, moving each
     knot (svg value, wanted px) onto a whole pixel, so stripes and rims stay >= 1px and land on
     pixel boundaries instead of being smeared across two half-covered pixels."""
-    src, dst = [0.0], [0.0]
+    src, dst = [lo], [0.0]
     for v, want in knots:
         p = min(max(round(want), dst[-1] + 1), size_px - 1)
         src.append(v); dst.append(p)
-    src.append(600.0); dst.append(float(size_px))
+    src.append(hi); dst.append(float(size_px))
     return lambda v: float(np.interp(v, src, dst))
 
 
@@ -361,7 +420,7 @@ class Canvas:
     def shield_size(self, ref, size=1.0):
         """Shield width/height in map px, rounded to whole output pixels so edges can sit on the pixel grid."""
         n = len(str(ref))
-        w = max(1, round(self.pt(SHIELD_W[n] * size)))
+        w = max(1, round(self.pt(SHIELD_W_NET.get(NET, SHIELD_W)[n] * size)))
         h = max(1, round(self.pt(SHIELD_H * size)))
         return w / self.scale, h / self.scale
 
@@ -388,6 +447,8 @@ class Canvas:
         under half a pixel here) so the square still reads at map size; everything is grid-fitted."""
         if NET == "I":
             return self.interstate_shield(ref, cx, cy, size, z, dark)
+        if NET == "KR":
+            return self.korean_shield(ref, cx, cy, size, z, dark)
         ax = self.ax
         wp, hp, x0, y0 = self.pixel_box(cx, cy, *self.shield_size(ref, size))
         dark = ref in PRIMARY if dark is None else dark
@@ -432,6 +493,33 @@ class Canvas:
         body_mid = (band + rim + hp * 0.93) / 2                     # blue body: below stripe, above the point
         self.numerals(ref, x0, y0, wp, hp, mid=body_mid, height=0.40 * hp, max_w=0.72 * wp, color="white", z=z + 0.2)
 
+    def korean_shield(self, ref, cx, cy, size=1.0, z=9, dark=None):
+        """South Korean expressway marker: red band over a blue body inside a white badge, white
+        numerals. The outline's extent fills the box; its center line and the band's lower edge are
+        moved onto whole pixels."""
+        ax = self.ax
+        wp, hp, x0, y0 = self.pixel_box(cx, cy, *self.shield_size(ref, size))
+        bx0, by0, bx1, by1 = KR_BOX
+        hx = hinted_axis(wp, [(250.5, wp / 2)], bx0, bx1)
+        hy = hinted_axis(hp, [(153.46, (153.46 - by0) / (by1 - by0) * hp)], by0, by1)
+        to_x = lambda v: (x0 + hx(v)) / self.scale                  # SVG units -> map px
+        to_y = lambda v: (y0 + hy(v)) / self.scale
+        dark = ref in PRIMARY if dark is None else dark
+        blue, red = ("#314a9d", "#df3a38") if dark else ("#7484bd", "#e98a88")
+        edge = "#8a8a8a" if dark else "#a8a8a8"
+        # 1px gray edge: the same outline one pixel bigger all around, behind the white
+        gx = lambda v: (x0 - 1 + (v - bx0) / (bx1 - bx0) * (wp + 2)) / self.scale
+        gy = lambda v: (y0 - 1 + (v - by0) / (by1 - by0) * (hp + 2)) / self.scale
+        ax.add_patch(PathPatch(svg_path("outer", gx, gy, KR_SHIELD), facecolor=edge, edgecolor="none", zorder=z))
+        ax.add_patch(PathPatch(svg_path("outer", to_x, to_y, KR_SHIELD), facecolor="white", edgecolor="none",
+                               zorder=z + 0.05))
+        stroke = max(0.8, 11 / (by1 - by0) * hp)                    # the file's white stroke, in output px
+        for part, col in (("red", red), ("blue", blue)):
+            ax.add_patch(PathPatch(svg_path(part, to_x, to_y, KR_SHIELD), facecolor=col, edgecolor="white",
+                                   lw=stroke, joinstyle="round", zorder=z + 0.1))
+        mid = (290.5 - by0) / (by1 - by0) * hp                     # the numerals' center in the file
+        self.numerals(ref, x0, y0, wp, hp, mid=mid, height=0.36 * hp, max_w=0.62 * wp, color="white", z=z + 0.2)
+
     def panel(self, x0, y0, x1, y1):
         self.ax.add_patch(FancyBboxPatch((x0, y0), x1 - x0, y1 - y0,
                                          boxstyle=f"round,pad=0,rounding_size={self.d(10)}",
@@ -473,26 +561,29 @@ class Canvas:
 
 
 # ---- title & legend -------------------------------------------------------------------
+def legend_right(c):
+    """Right edge of the legend (and of a stacked header): at the right of the map, or at the left
+    with the country's panel_side="left"."""
+    left = geo.COUNTRIES[geo.COUNTRY].get("panel_side") == "left"
+    return c.d(10 + 590) if left else W - c.d(10)
+
+
 def draw_header(c, context=False, subtitle=None, others=False):
-    """Top-center panel (over Canada): title, subtitle, and the line key in one row."""
+    """Top panel: title, subtitle, and the line key. "center" (over Canada) or "left": the key in one
+    row. "stacked": above the legend (at the right, or the left with panel_side="left"), one key per row."""
     d = c.d
     st = NET_STYLE[NET]
     sub = subtitle or st["subtitle"]
     keys = [(EW_COLOR, None, "Even numbers run east–west"), (NS_COLOR, None, "Odd numbers run north–south")]
     if others:
         keys.append((EW_SECOND, NS_SECOND, st["others"]))
+    if st.get("exception_key"):
+        keys.append((next(iter(EXCEPTIONS[NET].values())), None, st["exception_key"]))
     if context:
         keys.append((CONTEXT_COLOR, None, st["context"]))
     swatch, gap, between = d(40), d(12), d(34)
-    key_w = sum(swatch + gap + c.text_w(k[2], 17) for k in keys) + between * (len(keys) - 1)
-    width = max(c.text_w(st["title"], 36, "bold"), c.text_w(sub, 18), key_w) + 2 * d(30)
-    x0, x1 = W / 2 - width / 2, W / 2 + width / 2
-    y0, y1 = d(10), d(10 + 138)
-    c.panel(x0, y0, x1, y1)
-    c.text(W / 2, y0 + d(36), st["title"], 36, fontweight="bold", ha="center")
-    c.text(W / 2, y0 + d(72), sub, 18, color="#444444", ha="center")
-    x, y = W / 2 - key_w / 2, y0 + d(112)
-    for col, col2, label in keys:
+
+    def draw_key(x, y, col, col2, label):
         if col2:                                  # "other routes": both pale colors, thin
             c.line([x, x + swatch / 2 - d(4)], [y, y], col, OTHER_W * 1.3, alpha=OTHER_ALPHA)
             c.line([x + swatch / 2 + d(4), x + swatch], [y, y], col2, OTHER_W * 1.3, alpha=OTHER_ALPHA)
@@ -501,6 +592,38 @@ def draw_header(c, context=False, subtitle=None, others=False):
         else:
             c.line([x, x + swatch], [y, y], col, LINE_W[True] * 1.3)
         c.text(x + swatch + gap, y, label, 17)
+
+    if geo.COUNTRIES[geo.COUNTRY].get("header") == "stacked":
+        # at the top, as wide as the legend under it: title and subtitle left-aligned, one key per row
+        x1, y0 = legend_right(c), d(10)
+        x0 = x1 - d(590)
+        tx = x0 + d(24)
+        sub_lines = wrap(c, no_widow(sub), 18, d(590 - 48))
+        y = y0 + d(40)
+        c.text(tx, y, st["title"], 34, fontweight="bold")
+        y += d(38)
+        for line in sub_lines:
+            c.text(tx, y, line, 18, color="#444444")
+            y += d(26)
+        y += d(14)
+        for col, col2, label in keys:
+            draw_key(tx, y, col, col2, label)
+            y += d(32)
+        y1 = y - d(32) + d(30)
+        c.panel(x0, y0, x1, y1)
+        return (x0, y0, x1, y1)
+
+    key_w = sum(swatch + gap + c.text_w(k[2], 17) for k in keys) + between * (len(keys) - 1)
+    width = max(c.text_w(st["title"], 36, "bold"), c.text_w(sub, 18), key_w) + 2 * d(30)
+    mid = W / 2 if geo.COUNTRIES[geo.COUNTRY].get("header", "center") == "center" else d(10) + width / 2
+    x0, x1 = mid - width / 2, mid + width / 2
+    y0, y1 = d(10), d(10 + 138)
+    c.panel(x0, y0, x1, y1)
+    c.text(mid, y0 + d(36), st["title"], 36, fontweight="bold", ha="center")
+    c.text(mid, y0 + d(72), sub, 18, color="#444444", ha="center")
+    x, y = mid - key_w / 2, y0 + d(112)
+    for col, col2, label in keys:
+        draw_key(x, y, col, col2, label)
         x += swatch + gap + c.text_w(label, 17) + between
     return (x0, y0, x1, y1)
 
@@ -527,7 +650,7 @@ def no_widow(text):
     return f"{head}\u00a0{last}" if head else text
 
 
-def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11):
+def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11, shield=0.9):
     """Bottom-right panel (over the Atlantic): the grid diagram, a short note under it, and the
     credits along its foot."""
     d = c.d
@@ -556,11 +679,11 @@ def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11):
     for i, r in enumerate(ns):
         xx = sx0 + (i + 0.5) * (sx1 - sx0) / len(ns)
         c.line([xx, xx], [sy0 + d(8), sy1 - d(8)], NS_COLOR, 2.9)
-        c.shield(r, xx, sy0 - d(20), 0.9, z=17, dark=True)
+        c.shield(r, xx, sy0 - d(20), shield, z=17, dark=True)
     for i, r in enumerate(ew):
         yy = sy0 + (i + 0.5) * (sy1 - sy0) / len(ew)
         c.line([sx0 + d(8), sx1 - d(8)], [yy, yy], EW_COLOR, 2.9)
-        c.shield(r, sx0 - d(26), yy, 0.9, z=17, dark=True)
+        c.shield(r, sx0 - d(26), yy, shield, z=17, dark=True)
     arrow = dict(arrowstyle=f"-|>,head_width={c.pt(5)},head_length={c.pt(9)}", lw=c.pt(2.2),
                  color="#444444", zorder=16)
     down = ew[-1] > ew[0]                     # numbers grow downward (south) on the diagram?
@@ -577,22 +700,41 @@ def draw_legend(c, x1, y1, ns, ew, note="", credit_size=11):
 
 
 # ---- main ----------------------------------------------------------------------------
-def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed", other_routes=False, net="US",
+def main(out, height, ui, other_network=False, label_scale=1.0, style="detailed", other_routes=False, net="US",
          labels="freetype"):
-    global NET, PRIMARY, SECONDARY, EW_COLOR, NS_COLOR, EW_SECOND, NS_SECOND
+    global NET, PRIMARY, SECONDARY, EW_COLOR, NS_COLOR, EW_SECOND, NS_SECOND, W, H, WEST, NORTH
+    geo.use(geo.COUNTRY_OF[net])
+    W, H, WEST, NORTH = geo.W, geo.H, geo.WEST, geo.NORTH
     NET, PRIMARY, SECONDARY = net, geo.NETWORKS[net]["primary"], geo.NETWORKS[net]["secondary"]
     EW_COLOR, NS_COLOR, EW_SECOND, NS_SECOND = COLORS[net]
     st = NET_STYLE[net]
     t0 = time.time()
     info = style == "infographic"
+    out_w = round(height * W / H)
     scale = out_w / W
     out_h = round(H * scale)
-    k = ui * out_w / 3840
+    k = ui * out_h / 2160
     print(f"output {out_w}x{out_h}px (scale {scale:.3f}, ui {k:.2f})")
-    base, labels = basemap(out_w, out_h, scale, ui, label_scale, minimal=info, labels=labels)
-
     c = Canvas(out_w, out_h, scale, k)
     ax = c.ax
+
+    # panels first, so shields and map labels avoid them
+    if info:   # panels are scaled down relative to the map symbols
+        c.k = k * TITLE_SCALE_INFO
+        placed = [draw_header(c, other_network, st["info_subtitle"])]
+        c.k = k * LEGEND_SCALE_INFO
+        placed.append(draw_legend(c, W - c.d(10), H - c.d(10), st["info_ns"], st["info_ew"], st["note"],
+                                  credit_size=11 * TITLE_SCALE_INFO / LEGEND_SCALE_INFO))
+        c.k = k
+    else:
+        placed = [draw_header(c, other_network, others=other_routes),
+                  draw_legend(c, legend_right(c), H - c.d(10), st["legend_ns"], st["legend_ew"],
+                              st["note"] + (" The rest are drawn as faint lines." if other_routes else ""),
+                              shield=st.get("legend_shield", 0.9))]
+    c.k = k
+
+    base, labels = basemap(out_w, out_h, scale, ui, label_scale, minimal=info, labels=labels,
+                           avoid=[tuple(v * scale for v in box) for box in placed])
     ax.imshow(base, extent=(0, W, H, 0), interpolation="none", zorder=0)
     ax.imshow(labels, extent=(0, W, H, 0), interpolation="none", zorder=6)
     label_sum = (np.asarray(labels)[:, :, 3] > 40).astype(np.int32).cumsum(0).cumsum(1)
@@ -614,7 +756,7 @@ def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed",
     if other_routes:
         drawn = {str(r) for r in routes}
         files = [r for r in geo.available(net) if re.sub(r"[EWNSC]$", "", r) not in drawn
-                 and (net == "US" or len(re.match(r"\d+", r).group()) <= 2)]   # skip 3-digit Interstate spurs
+                 and (net != "I" or len(re.match(r"\d+", r).group()) <= 2)]   # skip 3-digit Interstate spurs
         for ref in files:
             col = EW_SECOND if int(re.match(r"\d+", ref).group()) % 2 == 0 else NS_SECOND
             for p in parts(load_route(ref, net)):
@@ -626,7 +768,7 @@ def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed",
     # the other network (Interstates on the US map, US routes on the Interstate map): plain gray
     # lines for context, above the pale other routes and below the main grid
     if other_network:
-        other_net = {"US": "I", "I": "US"}[net]
+        other_net = {"US": "I", "I": "US"}[net]   # main() refuses --other-network for countries with one network
         refs = geo.available(other_net)
         for ref in refs:
             for p in parts(load_route(ref, other_net)):
@@ -641,26 +783,13 @@ def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed",
             if (ref in PRIMARY) != primary:
                 continue
             col = (EW_COLOR if is_ew(ref) else NS_COLOR) if primary else (EW_SECOND if is_ew(ref) else NS_SECOND)
+            col = EXCEPTIONS.get(NET, {}).get(ref, col)
             lw, z = line_w[primary], (4 if primary else 2)
             for p in parts(geom):
                 x, y = p.xy
                 ax.plot(x, y, color="white", lw=c.pt(lw + CASING), alpha=0.85, solid_capstyle="round",
                         solid_joinstyle="round", zorder=z)
                 ax.plot(x, y, color=col, lw=c.pt(lw), solid_capstyle="round", solid_joinstyle="round", zorder=z + 0.5)
-
-    # panels first, so shields avoid them
-    if info:   # panels are scaled down relative to the map symbols
-        c.k = k * TITLE_SCALE_INFO
-        placed = [draw_header(c, other_network, st["info_subtitle"])]
-        c.k = k * LEGEND_SCALE_INFO
-        placed.append(draw_legend(c, W - c.d(10), H - c.d(10), st["info_ns"], st["info_ew"], st["note"],
-                                  credit_size=11 * TITLE_SCALE_INFO / LEGEND_SCALE_INFO))
-        c.k = k
-    else:
-        placed = [draw_header(c, other_network, others=other_routes),
-                  draw_legend(c, W - c.d(10), H - c.d(10), st["legend_ns"], st["legend_ew"],
-                              st["note"] + (" The rest are drawn as faint lines." if other_routes else ""))]
-    c.k = k
 
     def collides(box, pad):
         x0, y0, x1, y1 = box
@@ -762,6 +891,39 @@ def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed",
                     _, cx, cy, box = best
                     placed.append(box); shields_of[ref].append((cx, cy)); c.shield(ref, cx, cy, size)
 
+    def place_pieces(ref, size):
+        """A shield on each separate piece of a route that has none yet: a stretch beyond a real gap
+        can be too close to the main piece's shields for the spacing rule to give it one."""
+        w, h = c.shield_size(ref, size)
+        pad = 2 / scale
+        area = (w + 2 * pad) * (h + 2 * pad) * scale * scale
+        radius = c.d(AVOID_OTHER_ROUTES * size)
+        ps = parts(routes[ref])
+        blobs = unary_union([p.buffer(c.d(12)) for p in ps])
+        for blob in getattr(blobs, "geoms", [blobs]):
+            mine = [p for p in ps if p.intersects(blob)]
+            if sum(p.length for p in mine) < c.d(60) or any(blob.contains(Point(s)) for s in shields_of[ref]):
+                continue
+            # on the piece's longest line, toward its middle: not on a stub at its end
+            p = max(mine, key=lambda p: p.length)
+            best = None
+            for dist in np.arange(0, p.length, c.d(4)):
+                q = p.interpolate(dist)
+                cx, cy = q.x, q.y
+                if not (w < cx < W - w and h < cy < H - h):
+                    continue
+                box = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+                if collides(box, c.d(3)):
+                    continue
+                lab = label_px((box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad)) / area
+                off_mid = abs(dist - p.length / 2) / (p.length / 2)
+                cost = lab * 8 + 1 - other_route_dist(ref, cx, cy, radius) / radius + off_mid
+                if best is None or cost < best[0]:
+                    best = (cost, cx, cy, box)
+            if best:
+                _, cx, cy, box = best
+                placed.append(box); shields_of[ref].append((cx, cy)); c.shield(ref, cx, cy, size)
+
     if info:
         for ref in PRIMARY + SECONDARY:
             if ref in routes: place_termini(ref, 1.0 if ref in PRIMARY else SECONDARY_SHIELD)
@@ -774,6 +936,8 @@ def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed",
                 if ref in routes: place_route(ref, 1.0, c.d(SPACING), strict)
             for ref in SECONDARY:
                 if ref in routes: place_route(ref, SECONDARY_SHIELD, c.d(SPACING * 1.25), strict)
+        for ref in PRIMARY + SECONDARY:
+            if ref in routes: place_pieces(ref, 1.0 if ref in PRIMARY else SECONDARY_SHIELD)
     print(f"shields: {len(placed) - 2}")
 
     c.fig.savefig(out, dpi=72)
@@ -786,9 +950,10 @@ def main(out, out_w, ui, other_network=False, label_scale=1.0, style="detailed",
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("output", nargs="?", default=str(HERE / "us_highways.png"))
-    ap.add_argument("--network", choices=["US", "I"], default="US", help="US routes or Interstates")
+    ap.add_argument("--network", choices=["US", "I", "KR"], default="US",
+                    help="US routes, Interstates, or South Korean expressways")
     ap.add_argument("--style", choices=["detailed", "infographic"], default="detailed")
-    ap.add_argument("--width", type=int, help="default 3840 (detailed) / 1600 (infographic)")
+    ap.add_argument("--height", type=int, help="default 2160 (detailed) / 900 (infographic)")
     ap.add_argument("--ui", type=float, help="default 1.3 (detailed) / 2.2 (infographic)")
     ap.add_argument("--label-scale", type=float, default=1.25, help="multiply basemap (city/state) label sizes")
     ap.add_argument("--other-routes", action="store_true", help="draw every other route of the network as faint lines")
@@ -798,6 +963,8 @@ if __name__ == "__main__":
                     help="show the other network for context as gray lines: Interstates on the US map, "
                          "US routes on the Interstate map")
     a = ap.parse_args()
+    if a.other_network and a.network not in ("US", "I"):
+        ap.error("--other-network needs a country with two networks (US or I)")
     info = a.style == "infographic"
-    main(a.output, a.width or (1600 if info else 3840), a.ui or (2.2 if info else 1.3),
+    main(a.output, a.height or (900 if info else 2160), a.ui or (2.2 if info else 1.3),
          a.other_network, a.label_scale, a.style, a.other_routes, a.network, a.labels)

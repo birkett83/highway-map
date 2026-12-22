@@ -5,11 +5,12 @@ route's own relation has a gap. Each gap is joined by the shortest path over mot
 primary and secondary roads, read from osm/major_roads.osm.pbf, and saved to
 data/bridges/<net>/<ref>.json, which geo.load_route adds automatically.
 
-Prepare the input once (from the lower-48 extract made for extract_routes.py):
+Prepare the input once (from the lower-48 extract made for extract_routes.py; for South Korea the
+README makes osm/kr_major_roads.osm.pbf the same way):
   osmium tags-filter osm/conus.osm.pbf w/highway=motorway,trunk,primary,secondary,motorway_link,trunk_link \
       -o osm/major_roads.osm.pbf
 
-Usage: bridge_gaps.py [--min-km 5]
+Usage: bridge_gaps.py [US|KR] [--min-km N]   (default: the country's min_gap_km in geo.py)
 """
 import heapq, json, math, shutil, sys
 from collections import defaultdict
@@ -18,7 +19,6 @@ from shapely.ops import unary_union, nearest_points
 
 import geo
 
-ROADS = geo.HERE / "osm" / "major_roads.osm.pbf"
 PAD = 0.2           # degrees of road network to search around each gap
 
 
@@ -27,7 +27,7 @@ def gaps(net, ref, min_km):
     pieces = geo.parts(geo.load_route(ref, net))
     if not pieces:
         return []
-    blobs = unary_union([p.buffer(12) for p in pieces])
+    blobs = unary_union([p.buffer(geo.COUNTRIES[geo.COUNTRY]["join_px"]) for p in pieces])
     groups = list(getattr(blobs, "geoms", [blobs]))
     joined, out = {0}, []
     while len(joined) < len(groups):          # Prim's algorithm
@@ -43,11 +43,13 @@ def gaps(net, ref, min_km):
 class RoadsInBoxes(osmium.SimpleHandler):
     """Collect the major-road ways that touch any of the given lon/lat boxes."""
 
-    def __init__(self, boxes):
+    def __init__(self, boxes, highways=None):
         super().__init__()
-        self.boxes, self.ways = boxes, []
+        self.boxes, self.ways, self.highways = boxes, [], highways
 
     def way(self, w):
+        if self.highways and w.tags.get("highway") not in self.highways:
+            return
         try:
             pts = [(round(n.lon, 6), round(n.lat, 6)) for n in w.nodes]
         except osmium.InvalidLocationError:
@@ -58,8 +60,9 @@ class RoadsInBoxes(osmium.SimpleHandler):
                 return
 
 
-def shortest_path(ways, a, b):
-    """Shortest road path from near a to near b (snapping only to the largest connected network)."""
+def shortest_path(ways, a, b, max_snap=None):
+    """Shortest road path from near a to near b (snapping only to the largest connected network).
+    With max_snap (degrees), None if either end is farther than that from the network."""
     graph = defaultdict(list)
     for pts in ways:
         for p, q in zip(pts, pts[1:]):
@@ -81,6 +84,8 @@ def shortest_path(ways, a, b):
         return None
     near = lambda t: min(best, key=lambda p: (p[0] - t[0]) ** 2 + (p[1] - t[1]) ** 2)
     src, dst = near(a), near(b)
+    if max_snap is not None and max(math.dist(src, a), math.dist(dst, b)) > max_snap:
+        return None
     dist, prev, heap = {src: 0.0}, {}, [(0.0, src)]
     while heap:
         du, u = heapq.heappop(heap)
@@ -103,17 +108,25 @@ def shortest_path(ways, a, b):
 MAX_KM = 250   # mapping gaps seen so far are up to ~150 km (US 11, Knoxville-Bristol)
 
 
-def main(min_km=5.0):
-    if geo.BRIDGES.exists():
-        shutil.rmtree(geo.BRIDGES)
+def main(country="US", min_km=None):
+    geo.use(country)
+    cfg = geo.COUNTRIES[country]
+    min_km = cfg["min_gap_km"] if min_km is None else min_km
+    nets = list(cfg["networks"].values())
+    for net in nets:                          # this country's networks only
+        if (geo.BRIDGES / net).exists():
+            shutil.rmtree(geo.BRIDGES / net)
     for round_no in range(1, 4):              # joining one gap can expose a smaller one next to it
         todo = []
-        for net, cfg in geo.NETWORKS.items():
-            for ref in cfg["primary"] + cfg["secondary"]:
+        for net in nets:
+            for ref in geo.NETWORKS[net]["primary"] + geo.NETWORKS[net]["secondary"]:
                 if ref in geo.REAL_GAPS[net] or not (geo.ROUTES / net / f"{ref}.json").exists():
                     continue
                 for a, b, km in gaps(net, ref, min_km):
-                    if km > MAX_KM:           # longer than any real mapping gap: report it, don't guess
+                    if km > geo.OPEN_ABOVE_KM.get(net, {}).get(ref, 1e9):
+                        if round_no == 1:
+                            print(f"  {net} {ref}: {km:.0f} km gap near ({a[1]:.2f}, {a[0]:.2f}) left open: a real gap")
+                    elif km > MAX_KM:           # longer than any real mapping gap: report it, don't guess
                         print(f"  {net} {ref}: {km:.0f} km gap near ({a[1]:.2f}, {a[0]:.2f}) left open: check by hand")
                     else:
                         todo.append((net, ref, a, b, km))
@@ -122,13 +135,17 @@ def main(min_km=5.0):
         print(f"round {round_no}: {len(todo)} gaps", flush=True)
         boxes = [(min(a[0], b[0]) - PAD, min(a[1], b[1]) - PAD, max(a[0], b[0]) + PAD, max(a[1], b[1]) + PAD)
                  for _, _, a, b, _ in todo]
-        h = RoadsInBoxes(boxes)
-        h.apply_file(str(ROADS), locations=True)
+        h = RoadsInBoxes(boxes, cfg.get("bridge_roads"))
+        h.apply_file(str(geo.HERE / "osm" / cfg["roads"]), locations=True)
         added = 0
         for (net, ref, a, b, km), (w0, s0, e0, n0) in zip(todo, boxes):
             local = [pts for pts in h.ways if any(w0 <= x <= e0 and s0 <= y <= n0 for x, y in pts)]
-            path = shortest_path(local, a, b)
+            path = shortest_path(local, a, b, 0.005 if cfg.get("bridge_roads") else None)   # ~0.5 km
             if path is None:
+                if cfg.get("bridge_roads"):           # only joins along these roads: otherwise a real gap
+                    if round_no == 1:
+                        print(f"  {net} {ref}: {km:.0f} km gap near ({a[1]:.2f}, {a[0]:.2f}) left open: no {cfg['bridge_roads'][0]} path")
+                    continue
                 if km > 30:
                     print(f"  {net} {ref}: {km:.0f} km gap near ({a[1]:.2f}, {a[0]:.2f}) left open: no road path")
                     continue
@@ -147,4 +164,5 @@ def main(min_km=5.0):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    main(float(args[args.index("--min-km") + 1]) if "--min-km" in args else 5.0)
+    country = next((a for a in args if a in geo.COUNTRIES), "US")
+    main(country, float(args[args.index("--min-km") + 1]) if "--min-km" in args else None)

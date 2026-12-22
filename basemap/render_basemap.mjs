@@ -3,7 +3,9 @@
 //   labels.png - place labels only, transparent background
 //   labels.json - with the "labeljson" option, instead of both PNGs: the labels MapLibre placed
 //                 (after collision checks), for render_map.py to draw itself with FreeType hinting
-// Usage: node render_basemap.mjs <west> <north> <W> <H> <outdir> <zoom> <pixelRatio>
+// Usage: node render_basemap.mjs <west> <north> <W> <H> <outdir> <zoom> <pixelRatio> [minimal] [labeljson]
+//          [labelscale=X] [hide=<country name to leave unlabeled, default United States>]
+//          [drop=<label layers to leave out, comma-separated>]
 //   zoom may be fractional; world width in output px = 512 * 2^zoom * pixelRatio.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -15,6 +17,9 @@ const [west, north, W, H, outdir, zoomArg, prArg, ...extra] = process.argv.slice
 const MINIMAL = extra.includes('minimal');       // infographic: land, water, borders, state names only
 const LABEL_SCALE = +(extra.find(a => a.startsWith('labelscale='))?.split('=')[1] ?? 1);
 const LABEL_JSON = extra.includes('labeljson');
+// label layers to leave out, e.g. drop=label_state,label_town
+const DROP = extra.find(a => a.startsWith('drop='))?.slice(5).split(',') ?? [];
+const HIDE = extra.find(a => a.startsWith('hide='))?.slice(5) ?? 'United States';   // the map's own country
 
 // Value of a zoom-dependent size expression ("interpolate" linear/exponential, "step") at zoom z.
 function atZoom(v, z) {
@@ -85,9 +90,9 @@ const style = await (await fetch('https://tiles.openfreemap.org/styles/positron'
   b3.paint = { 'line-color': 'hsl(0,0%,66%)', 'line-dasharray': [3, 2], 'line-width': 1.1 };
 }
 
-// No "United States" label: the map is about the US, and the name sits in the middle of the grid.
+// No label for the map's own country (e.g. "United States"): the name sits in the middle of the grid.
 for (const l of style.layers.filter(l => l.id.startsWith('label_country'))) {
-  l.filter = ['all', l.filter, ['!=', ['coalesce', ['get', 'name_en'], ['get', 'name']], 'United States']];
+  l.filter = ['all', l.filter, ['!=', ['coalesce', ['get', 'name_en'], ['get', 'name']], HIDE]];
 }
 
 async function renderPass(name, keep) {
@@ -108,6 +113,8 @@ async function renderPass(name, keep) {
     } else if (name === 'labels' && l.type === 'symbol') {
       // bigger, crisper text for a large poster-style image
       l.paint = { ...(l.paint || {}), 'text-halo-width': 1.6 };
+      // English names only, as on the detailed maps: Positron adds a second line in the local script (e.g. Hangul)
+      l.layout = { ...l.layout, 'text-field': ['coalesce', ['get', 'name_en'], ['get', 'name']] };
       if (LABEL_SCALE !== 1 && l.layout?.['text-size'] !== undefined) {
         l.layout['text-size'] = scaleSize(l.layout['text-size'], LABEL_SCALE);
       }
@@ -182,5 +189,5 @@ const collected = new Map();
 fs.mkdirSync(outdir, { recursive: true });
 const MINIMAL_BASE = ['background', 'water', 'boundary_2', 'boundary_3', 'boundary_disputed'];
 if (!LABEL_JSON) await renderPass('base', l => MINIMAL ? MINIMAL_BASE.includes(l.id) : !BASE_DROP.test(l.id));
-await renderPass('labels', l => MINIMAL ? l.id === 'label_state' : LABELS.includes(l.id));
+await renderPass('labels', l => !DROP.includes(l.id) && (MINIMAL ? l.id === 'label_state' : LABELS.includes(l.id)));
 await browser.close();
