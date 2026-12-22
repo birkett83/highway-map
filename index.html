@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>US highway grid maps for GeoGuessr</title>
-<meta name="description" content="Maps of the US Numbered Highway and Interstate grids, for learning where route numbers put you in GeoGuessr.">
-<meta property="og:title" content="US highway grid maps for GeoGuessr">
-<meta property="og:description" content="Maps of the US Numbered Highway and Interstate grids, for learning where route numbers put you.">
-<meta property="og:image" content="https://birkett83.github.io/highway-map/maps/interstates_1440p.png">
+<title>Highway grid maps for GeoGuessr: the US and South Korea</title>
+<meta name="description" content="Maps of the US Numbered Highway, Interstate and South Korean expressway grids, for learning where route numbers put you in GeoGuessr.">
+<meta property="og:title" content="Highway grid maps for GeoGuessr: the US and South Korea">
+<meta property="og:description" content="Maps of the US Numbered Highway, Interstate and South Korean expressway grids, for learning where route numbers put you.">
+<meta property="og:image" content="https://birkett83.github.io/highway-map/maps/us_interstates_1440p.png">
 <style>
   :root {
     --ink: #1d1d1b; --muted: #5c5c58; --line: #e2e1dc; --paper: #f6f5f1; --card: #ffffff;
-    --us-ew: #6e3b1a; --us-ns: #d08c00; --i-ew: #b3261e; --i-ns: #1f4e9c;
+    --us-ew: #6e3b1a; --us-ns: #d08c00; --i-ew: #b3261e; --i-ns: #1f4e9c; --kr-1: #e08a00;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink);
@@ -35,6 +35,7 @@
   figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
            overflow: hidden; display: flex; flex-direction: column; }
   figure > a { display: block; aspect-ratio: 16 / 9; background: #e9e8e3; }
+  #kr figure > a { aspect-ratio: 9 / 8; }
   figure img { display: block; width: 100%; height: 100%; object-fit: cover; }
   figcaption { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
   figcaption strong { font-size: 1rem; }
@@ -53,9 +54,9 @@
 <body>
 <main>
 <header>
-  <h1>US highway grid maps for GeoGuessr</h1>
-  <p>Spot a route shield, and the number tells you roughly where in the US you are. These maps are for learning
-     the two grids. Click a map to see it full size, or download it at 1080p, 1440p or 4K.
+  <h1>Highway grid maps for GeoGuessr: the US and South Korea</h1>
+  <p>Spot a route shield, and the number tells you roughly where you are. These maps are for learning the two
+     US grids and South Korea's. Click a map to see it full size, or download it at 1080p, 1440p or 4K.
      <a href="#about">Why two grids?</a></p>
 </header>
 
@@ -67,8 +68,12 @@
 <p class="lede">The grid of 0s and 5s laid over the top from 1956, numbered the other way round.</p>
 <div class="grid" id="i"></div>
 
+<h2><span class="swatch"><i style="background:var(--i-ew)"></i><i style="background:var(--i-ns)"></i><i style="background:var(--kr-1)"></i></span>South Korean expressways</h2>
+<p class="lede">A grid of 0s and 5s, numbered like the US Interstates. The exception is Route 1, Seoul to Busan, numbered before the grid existed. Mainland only.</p>
+<div class="grid" id="kr"></div>
+
 <h2>Infographics</h2>
-<p class="lede">Simplified 1600 × 900 versions with just the key routes, easy to share.</p>
+<p class="lede">Simplified 1600 × 900 versions of the US maps with just the key routes, easy to share.</p>
 <div class="grid" id="info"></div>
 
 <section id="about">
@@ -84,15 +89,21 @@
   <a class="xkcd" href="https://xkcd.com/927/"><img src="https://imgs.xkcd.com/comics/standards.png"
      alt="xkcd 927: Standards"
      title="Fortunately, the charging one has been solved now that we've all standardized on mini-USB. Or is it micro-USB? Shit."></a>
+  <p>South Korea took one look at the Interstates and copied the homework: its expressways have the same grid,
+     numbered the same way, under a red, white and blue shield. The only exception is Route 1, the Gyeongbu
+     Expressway from Seoul to Busan, which was numbered before the grid existed.</p>
   <p>This presents an opportunity for players of the popular online game
      <a href="https://www.geoguessr.com">GeoGuessr</a>: spot a route shield, and the number tells you roughly where
-     in the country you are. These maps are for learning the grids.</p>
+     in the country you are. These maps are for learning the grids: each is a pattern you can pick up in half an
+     hour and glance back at after a wrong guess.</p>
   <table>
-    <tr><th></th><th>US routes</th><th>Interstates</th></tr>
+    <tr><th></th><th>US routes</th><th>Interstates</th><th>South Korean expressways</th></tr>
     <tr><td>Even numbers</td><td>run east–west, <b>increase southward</b><br>(US 2 near Canada, US 90 on the Gulf)</td>
-        <td>run east–west, <b>increase northward</b><br>(I‑10 on the Gulf, I‑90 near Canada)</td></tr>
+        <td>run east–west, <b>increase northward</b><br>(I‑10 on the Gulf, I‑90 near Canada)</td>
+        <td>run east–west, <b>increase northward</b><br>(10 on the south coast, 60 from Seoul to Yangyang)</td></tr>
     <tr><td>Odd numbers</td><td>run north–south, <b>increase westward</b><br>(US 1 on the East Coast, US 101 on the West)</td>
-        <td>run north–south, <b>increase eastward</b><br>(I‑5 on the West Coast, I‑95 on the East)</td></tr>
+        <td>run north–south, <b>increase eastward</b><br>(I‑5 on the West Coast, I‑95 on the East)</td>
+        <td>run north–south, <b>increase eastward</b><br>(15 on the west coast, 65 on the east)</td></tr>
   </table>
 </section>
 
@@ -107,7 +118,7 @@
 </main>
 
 <script>
-const REL = "https://github.com/birkett83/highway-map/releases/download/v0.1/";
+const REL = "https://github.com/birkett83/highway-map/releases/download/v0.2/";
 const variants = (base, other, otherName) => [
   { stem: "", title: "Key routes", text: "The main grid on its own." },
   { stem: "_all_routes", title: "All routes", text: "Every other route as faint lines, so you can see how the gaps fill in." },
@@ -121,16 +132,17 @@ function card(el, img, title, text, downloads) {
   el.appendChild(fig);
 }
 for (const [id, base, other, otherName] of [["us", "us_highways", "interstates", "Interstates"],
-                                            ["i", "interstates", "us_routes", "US routes"]]) {
-  for (const v of variants(base, other, otherName)) {
+                                            ["i", "us_interstates", "us_routes", "US routes"],
+                                            ["kr", "kr_expressways", null, null]]) {
+  for (const v of variants(base, other, otherName).filter(v => other || !v.stem.startsWith("_all_routes_"))) {
     card(document.getElementById(id), `${base}_1440p${v.stem}.png`, v.title, v.text,
          ["1080p", "1440p", "4k"].map(r => [r === "4k" ? "4K" : r, `${base}_${r}${v.stem}.png`]));
   }
 }
 card(document.getElementById("info"), "us_highways_infographic.png", "US Numbered Highways",
      "Ten key routes of the original grid.", [["Download", "us_highways_infographic.png"]]);
-card(document.getElementById("info"), "interstates_infographic.png", "Interstates",
-     "Key routes of the grid of 0s and 5s.", [["Download", "interstates_infographic.png"]]);
+card(document.getElementById("info"), "us_interstates_infographic.png", "Interstates",
+     "Key routes of the grid of 0s and 5s.", [["Download", "us_interstates_infographic.png"]]);
 </script>
 </body>
 </html>
