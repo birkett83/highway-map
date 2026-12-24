@@ -100,6 +100,9 @@ async function renderPass(name, keep) {
   for (const l of s.layers) {
     const visible = keep(l);
     l.layout = { ...(l.layout || {}), visibility: visible ? 'visible' : 'none' };
+    // Place the most important places first (rank 1 = biggest). Positron sets no order, so MapLibre went
+    // by tile order and Bridgeport's dot could block "New York".
+    if (LABELS.includes(l.id)) l.layout['symbol-sort-key'] = ['get', 'rank'];
     if (name === 'labels' && LABEL_JSON && l.type === 'symbol') {
       // Simple layout rules that the Python side can reproduce: one line, fixed size, no letter
       // spacing, regular or bold only. MapLibre still decides which labels fit and where.
